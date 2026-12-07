@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import socket
 import subprocess
@@ -51,13 +50,9 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
 def gui_base_url() -> str:
     """Launch the FastAPI server in an isolated subprocess to avoid cross-thread CUDA context conflicts."""
     port = _find_free_port()
-    clean_env = os.environ.copy()
-    clean_env["VDT_RUN_NAME"] = ""
-    clean_env["VDT_CONFIG"] = ""
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / "src" / "app.py"), "--host", "127.0.0.1", "--port", str(port)],
         cwd=str(ROOT),
-        env=clean_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

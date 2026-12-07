@@ -23,7 +23,7 @@ from src.run_setup import configure_named_run
 
 def test_westbahnhof_geotiff_crop_matches_legacy_and_glm() -> None:
     """Windowed GeoTIFF crop matches legacy bkm_4km.npy exactly and glm_4km.npy sub-centimeter."""
-    cfg = load_config(run_name="default")
+    cfg = load_config()
     paths = cfg["paths"]
     bkm_tif = paths["raw_bkm_tif"]
     glm_tif = paths["raw_glm_tif"]
@@ -45,7 +45,7 @@ def test_westbahnhof_geotiff_crop_matches_legacy_and_glm() -> None:
 
 def test_second_vienna_area_crop_and_out_of_bounds(tmp_path: Path) -> None:
     """Cropping Innere Stadt (625600, 482900) succeeds; out-of-bounds crop raises ValueError."""
-    cfg = copy.deepcopy(load_config(run_name="default"))
+    cfg = copy.deepcopy(load_config())
     cfg["domain"]["center_x"] = 625600.0
     cfg["domain"]["center_y"] = 482900.0
     cfg["domain"]["eval_half_m"] = 500.0
@@ -65,7 +65,7 @@ def test_second_vienna_area_crop_and_out_of_bounds(tmp_path: Path) -> None:
 
 def test_center_resolution_and_named_run_snapshot() -> None:
     """resolve_center_from_enb / latlon work accurately and configure_named_run writes snapshot."""
-    cfg = load_config(run_name="default")
+    cfg = load_config()
     cx, cy = resolve_center_from_enb(cfg, 416)
     assert abs(cx - 622408.0) < 50.0
     assert abs(cy - 482129.0) < 50.0

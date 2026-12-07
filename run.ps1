@@ -167,32 +167,23 @@ try {
 
     if ($runPrepare)    { Invoke-PyStep "Preparing Operator A data (prepare_data.py)" "prepare_data.py" }
     if ($runBuildScene) { Invoke-PyStep "Building 3D terrain & building scene (build_scene.py)" "build_scene.py" }
-    if ($runSimulate)   { Invoke-PyStep "Running multi-band baseline simulation (simulator.py)" "simulator.py" }
-    if ($runValidate)   { Invoke-PyStep "Validating baseline against measurements (validate.py)" "validate.py" }
-    if ($runCalibrate)  { Invoke-PyStep "Running bounded calibration (calibrate.py)" "calibrate.py" }
 
     if ($runTest) {
         if (Test-Path $Tests) {
             $testFiles = Get-ChildItem -Path $Tests -Filter "test_*.py" -ErrorAction SilentlyContinue
             if ($testFiles) {
                 Write-Step "Running physics & geometry tests (pytest)"
-                $prevRun = $env:VDT_RUN_NAME
-                $prevCfg = $env:VDT_CONFIG
-                try {
-                    $env:VDT_RUN_NAME = ""
-                    $env:VDT_CONFIG = ""
-                    & $VenvPy -m pytest $Tests -v
-                    if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
-                }
-                finally {
-                    $env:VDT_RUN_NAME = $prevRun
-                    $env:VDT_CONFIG = $prevCfg
-                }
+                & $VenvPy -m pytest $Tests -v
+                if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
             } else {
                 Write-Host "`n[Skip] No test_*.py files found yet in $Tests." -ForegroundColor Yellow
             }
         }
     }
+
+    if ($runSimulate)   { Invoke-PyStep "Running multi-band baseline simulation (simulator.py)" "simulator.py" }
+    if ($runValidate)   { Invoke-PyStep "Validating baseline against measurements (validate.py)" "validate.py" }
+    if ($runCalibrate)  { Invoke-PyStep "Running bounded calibration (calibrate.py)" "calibrate.py" }
 
     if ($Gui) {
         $appPath = Join-Path $Src "app.py"

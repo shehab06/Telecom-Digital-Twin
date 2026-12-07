@@ -13,14 +13,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.config import load_config
 from src.whatif import WhatIfEngine
 
 
 @pytest.fixture(scope="module")
 def engine() -> WhatIfEngine:
     """Shared WhatIfEngine loaded once for all Phase 6 tests."""
-    return WhatIfEngine(cfg=load_config(run_name="default"))
+    return WhatIfEngine()
 
 
 def test_noop_scenario_identity(engine: WhatIfEngine) -> None:

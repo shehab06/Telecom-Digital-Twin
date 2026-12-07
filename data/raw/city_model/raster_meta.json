@@ -1,0 +1,22 @@
+{
+  "crs": "EPSG:31287",
+  "center_x": 622408.0,
+  "center_y": 482129.0,
+  "half_m": 2000.0,
+  "pixel_size_m": 1.0,
+  "glm_native_pixel_size_m": 0.9997354782317114,
+  "shape": [
+    4000,
+    4000
+  ],
+  "x_min": 620408.0,
+  "x_max": 624408.0,
+  "y_min": 480129.0,
+  "y_max": 484129.0,
+  "center_elev_m": 72.64073944091797,
+  "glm_min_m": 9.105238914489746,
+  "glm_max_m": 100.18236541748047,
+  "bkm_max_m": 64.72799682617188,
+  "source_bkm": "c:\\Users\\sheha\\Downloads\\Vienna-full-4G-dataset-main\\data\\raw\\vienna_city_model\\bkm_complete_31287.tif",
+  "source_glm": "c:\\Users\\sheha\\Downloads\\Vienna-full-4G-dataset-main\\data\\raw\\vienna_city_model\\glm_complete_31287.tif"
+}

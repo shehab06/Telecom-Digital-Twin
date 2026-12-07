@@ -1,0 +1,18 @@
+Vienna 4G/5G Drive-Test Dataset — License
+
+Copyright (c) 2026
+TU Wien, Institute of Telecommunications,
+CD-Lab for Digital Twin Assisted AI for Sustainable Radio Access Networks
+
+Except where otherwise noted, the contents of this repository (dataset files and documentation)
+are licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+
+You may share and adapt the material for any purpose, even commercially, provided that you give
+appropriate credit, provide a link to the license, and indicate if changes were made.
+
+License text: https://creativecommons.org/licenses/by/4.0/
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Third-party material:
+Some components (e.g., building/terrain data in city_model/) may originate from third parties.
+Such components remain under their original licenses as stated in their respective folders/READMEs.

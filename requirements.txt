@@ -1,0 +1,29 @@
+# Ray tracing (NVIDIA GPU / CUDA)
+sionna-rt==2.2.0
+mitsuba==3.9.1
+drjit==1.5.0
+
+# Data & geospatial
+numpy==2.4.6
+pandas==3.1.1
+pyarrow==26.0.1
+openpyxl==3.1.5
+geopandas==1.2.0
+shapely==2.2.0
+pyproj==3.7.2
+scipy==1.17.1
+pyyaml>=6.0.2
+
+# 3D geometry & rasters
+pillow==13.0.0
+opencv-python==5.1.0.95
+trimesh==5.2.2
+mapbox_earcut==2.1.0
+
+# Plotting & Interactive GUI backend
+matplotlib==3.11.2
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+
+# Testing
+pytest>=8.0.0

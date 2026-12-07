@@ -1,0 +1,77 @@
+# Vienna Operator A Digital Network Twin configuration
+
+project:
+  name: "Vienna Operator A Digital Network Twin"
+  operator: "A"
+  crs: "EPSG:31287"  # MGI / Austria Lambert
+
+domain:
+  # Wien Westbahnhof (eNB 416) reference center in EPSG:31287
+  center_x: 622408.0
+  center_y: 482129.0
+  sim_half_m: 2000.0   # 4 km x 4 km guard-band ray-tracing domain
+  eval_half_m: 1000.0  # Central 2 km x 2 km evaluation window
+  cell_size_m: 10.0    # 10 m grid -> 200 x 200 evaluation cells
+  rx_height_m: 1.5     # UE / scanner height above local terrain
+
+scene:
+  terrain_step_m: 10              # Terrain mesh vertex spacing (m)
+  building_min_height_m: 2.5      # Minimum BKM height to treat as a building
+  building_min_area_m2: 35.0      # Minimum footprint area to include
+  building_height_percentile: 90.0
+  contour_approx_eps_m: 1.2       # Polygon simplification tolerance (m)
+  tx_roof_clearance_m: 1.5        # Minimum clearance above building roof
+  building_material: "concrete"
+  building_thickness_m: 0.25
+  building_scattering_coefficient: 0.40  # Urban concrete/brick facade scattering
+  ground_material: "very_dry_ground"
+  ground_thickness_m: 0.5
+  ground_scattering_coefficient: 0.0
+
+rf:
+  # All 4 Operator A LTE carriers in the 4 km study area (preserved individually)
+  earfcns: [6250, 1700, 1871, 2850]
+  tx_array:
+    num_rows: 4
+    num_cols: 1
+    vertical_spacing: 0.5
+    horizontal_spacing: 0.5
+    pattern: "tr38901"
+    polarization: "V"
+  rx_array:
+    num_rows: 1
+    num_cols: 1
+    vertical_spacing: 0.5
+    horizontal_spacing: 0.5
+    pattern: "iso"
+    polarization: "V"
+  feeder_loss_db: 0.0
+  noise_floor_dbm: -125.0  # Thermal noise power per 15 kHz LTE subcarrier
+  vehicle_loss_db: 5.0     # Vehicle penetration loss applied to phone drive-test logs
+
+ray_tracing:
+  samples_per_tx: 3000000
+  max_depth: 3
+  los: true
+  specular_reflection: true
+  diffuse_reflection: true
+  refraction: false
+  diffraction: true
+  edge_diffraction: true
+  seed: 42
+
+calibration_bounds:
+  # Mentor's physical uncertainty bounds around inferred deployment metadata
+  height_m: 2.0
+  azimuth_deg: 25.0
+  rs_power_dbm: 2.0
+  electrical_tilt_deg: 2.0
+
+validation:
+  min_measured_rsrp_dbm: -125.0
+  min_simulated_rsrp_dbm: -135.0
+  exclude_indoor_gnss: true
+
+gui:
+  host: "127.0.0.1"
+  port: 8000

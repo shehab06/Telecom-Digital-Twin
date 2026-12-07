@@ -1,0 +1,21 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Simulation & Experiment Outputs (large binaries & generated maps)
+outputs/
+
+# Generated processed data & 3D scene meshes
+data/processed/
+data/scene/
+*.gpkg
+*.ply
+
+# Raw binary datasets (>10-2800 MB; see README.md for placement instructions)
+data/raw/**/*.tif
+data/raw/**/*.npy
+data/raw/**/*.parquet
+data/raw/**/*.xlsx

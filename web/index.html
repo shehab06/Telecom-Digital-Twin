@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vienna Operator A Digital Network Twin — 3D &amp; What-If GUI</title>
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Vienna Operator A Digital Network Twin</h1>
+      <span class="badge" id="val-badge">Loading validation...</span>
+    </div>
+    <div class="topbar-controls">
+      <label for="run-select">Run:</label>
+      <select id="run-select" style="width:auto;max-width:190px"></select>
+      <button id="btn-area-picker" class="accent-btn" type="button">Select Area (Vienna Map)</button>
+      <label for="base-source">Model:</label>
+      <select id="base-source" style="width:auto"></select>
+      <button id="btn-cam-3d" type="button">3D Orbit</button>
+      <button id="btn-cam-2d" type="button">2D Top-Down</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- LEFT SIDEBAR: DYNAMIC WHAT-IF BUILDER -->
+    <aside class="sidebar">
+      <div class="card">
+        <h2>Scenario Configuration</h2>
+        <div class="field">
+          <label for="scenario-name">Scenario Name</label>
+          <input id="scenario-name" type="text" value="custom_whatif" />
+        </div>
+        <label class="checkbox-row">
+          <input id="enforce-bounds" type="checkbox" checked />
+          <span>Enforce Mentor Bounds (±2m, ±25°, ±2 dBm, ±2°)</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Compose Edit</h2>
+        <div class="field-row">
+          <div class="field">
+            <label for="edit-scope">Target Scope</label>
+            <select id="edit-scope">
+              <option value="sector">Physical Sector</option>
+              <option value="enb">Tower (eNB)</option>
+              <option value="cell">Single Cell</option>
+              <option value="earfcn">Carrier (EARFCN)</option>
+              <option value="zone">Radial Zone</option>
+              <option value="all">All Cells</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="edit-earfcn-filter">EARFCN Filter</label>
+            <select id="edit-earfcn-filter">
+              <option value="all">All Carriers</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="scope-enb-wrap" class="field">
+          <label for="edit-enb">Tower (eNB)</label>
+          <select id="edit-enb"></select>
+        </div>
+
+        <div id="scope-az-wrap" class="field">
+          <label for="edit-azimuth">Sector Azimuth</label>
+          <select id="edit-azimuth"></select>
+        </div>
+
+        <div id="scope-cell-wrap" class="field hidden">
+          <label for="edit-cell">Cell ID</label>
+          <select id="edit-cell"></select>
+        </div>
+
+        <div id="scope-zone-wrap" class="field-row hidden">
+          <div class="field">
+            <label for="zone-rmin">Zone r_min (m)</label>
+            <input id="zone-rmin" type="number" value="0" min="0" max="2800" step="50" />
+          </div>
+          <div class="field">
+            <label for="zone-rmax">Zone r_max (m)</label>
+            <input id="zone-rmax" type="number" value="500" min="50" max="3000" step="50" />
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="slider-head">
+            <span>Δ RS Power (dBm)</span>
+            <span class="slider-val" id="val-power">0.0 dB</span>
+          </div>
+          <input id="sl-power" type="range" min="-6" max="6" step="0.5" value="0" />
+        </div>
+
+        <div class="field">
+          <div class="slider-head">
+            <span>Δ Electrical Tilt (°)</span>
+            <span class="slider-val" id="val-etilt">0.0°</span>
+          </div>
+          <input id="sl-etilt" type="range" min="-6" max="6" step="0.5" value="0" />
+        </div>
+
+        <div class="field">
+          <div class="slider-head">
+            <span>Δ Mechanical Tilt (°)</span>
+            <span class="slider-val" id="val-mtilt">0.0°</span>
+          </div>
+          <input id="sl-mtilt" type="range" min="-5" max="10" step="0.5" value="0" />
+        </div>
+
+        <div class="field">
+          <div class="slider-head">
+            <span>Δ Azimuth (°)</span>
+            <span class="slider-val" id="val-az">0°</span>
+          </div>
+          <input id="sl-az" type="range" min="-45" max="45" step="1" value="0" />
+        </div>
+
+        <div class="field">
+          <div class="slider-head">
+            <span>Δ Antenna Height (m)</span>
+            <span class="slider-val" id="val-height">0.0 m</span>
+          </div>
+          <input id="sl-height" type="range" min="-4" max="4" step="0.5" value="0" />
+        </div>
+
+        <div class="field">
+          <label for="edit-enabled">Cell State</label>
+          <select id="edit-enabled">
+            <option value="keep">Keep Current State</option>
+            <option value="true">Enable (Active)</option>
+            <option value="false">Disable (Outage Simulation)</option>
+          </select>
+        </div>
+
+        <div class="btn-row">
+          <button id="btn-add-edit" class="secondary" type="button">+ Queue Edit</button>
+          <button id="btn-clear-sliders" type="button">Zero Sliders</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Queued Edits (<span id="edits-count">0</span>)</h2>
+        <div id="edits-list" class="edits-list">
+          <div style="color:var(--muted);font-size:11.5px;">No edits queued yet. Click a tower/sector in 3D or compose an edit above.</div>
+        </div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button id="btn-run-whatif" class="primary" type="button">Run What-If</button>
+          <button id="btn-reset" class="danger" type="button">Reset</button>
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button id="btn-export" style="width:100%;" type="button">Export Scenario (JSON / CSV / PNG)</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER VIEWPORT: 3D WEBGL SCENE -->
+    <section class="viewport-wrap">
+      <div class="view-toolbar">
+        <div class="toolbar-group">
+          <label for="view-metric">Metric</label>
+          <select id="view-metric">
+            <option value="rsrp">RSRP (dBm)</option>
+            <option value="sinr">SINR (dB)</option>
+          </select>
+          <label for="view-mode">Layer</label>
+          <select id="view-mode">
+            <option value="baseline">Baseline</option>
+            <option value="whatif">What-If</option>
+            <option value="delta">Delta (What-If − Base)</option>
+          </select>
+          <label for="view-earfcn">Carrier</label>
+          <select id="view-earfcn">
+            <option value="all">All Bands (Composite)</option>
+          </select>
+        </div>
+        <div class="toolbar-group">
+          <label class="checkbox-row"><input id="chk-buildings" type="checkbox" checked /> Buildings</label>
+          <label for="sl-bldg-opacity">Opacity</label>
+          <input id="sl-bldg-opacity" type="range" min="0.1" max="1" step="0.05" value="0.75" style="width:70px" />
+          <label class="checkbox-row"><input id="chk-sectors" type="checkbox" checked /> Sectors</label>
+        </div>
+      </div>
+
+      <div id="canvas-container">
+        <div class="loading-mask" id="loading-mask">
+          <div>Running Simulation...</div>
+          <div style="font-size:12px;color:var(--muted)" id="loading-sub">Updating radio map</div>
+        </div>
+        <div class="selection-pill" id="selection-pill">
+          Click any tower mast or sector wedge to inspect &amp; edit. Drag: Rotate | Right-drag: Pan | Scroll: Zoom
+        </div>
+        <div class="hud-overlay">
+          <div class="legend-title" id="legend-title">Composite RSRP (dBm)</div>
+          <div class="legend-bar" id="legend-bar"></div>
+          <div class="legend-labels" id="legend-labels">
+            <span>-115</span><span>-85</span><span>-55</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: LIVE KPI TELEMETRY & NEIGHBOR IMPACT -->
+    <aside class="sidebar sidebar-right">
+      <div class="card">
+        <h2>Execution Status</h2>
+        <div id="exec-banner" class="exec-banner">
+          Showing baseline network state. Queue edits and click <b>Run What-If</b>.
+        </div>
+        <div id="bounds-warning" class="hidden" style="margin-top:6px;font-size:11px;color:var(--warn);"></div>
+      </div>
+
+      <div class="card">
+        <h2 id="kpi-title">Outdoor 2 km KPIs</h2>
+        <div class="kpi-grid" id="kpi-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Per-EARFCN Breakdown</h2>
+        <table class="mini">
+          <thead>
+            <tr><th>EARFCN</th><th>RSRP Med</th><th>SINR Mean</th><th>Hit %</th></tr>
+          </thead>
+          <tbody id="earfcn-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Neighbor-Cell Impact</h2>
+        <div class="table-scroll">
+          <table class="mini">
+            <thead>
+              <tr><th>eNB</th><th>ΔRSRP</th><th>ΔSINR</th><th>Status</th></tr>
+            </thead>
+            <tbody id="neighbor-tbody">
+              <tr><td colspan="4" style="text-align:center;color:var(--muted)">Run What-If to evaluate neighbor impact</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- VIENNA AREA PICKER MODAL -->
+  <div id="area-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2>Select Vienna Study Area (Operator A — 63 eNBs / 580 Cells)</h2>
+          <div class="modal-sub">Click any tower dot to snap to an eNB, or click anywhere on the Vienna map to set the study center.</div>
+        </div>
+        <button id="btn-area-close" type="button">Close ×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="map-panel">
+          <canvas id="vienna-map-canvas" width="680" height="540"></canvas>
+          <div class="map-legend">
+            <span><span class="dot dot-tower"></span> Operator A eNB (63)</span>
+            <span><span class="dot dot-eval"></span> Eval Window</span>
+            <span><span class="dot dot-guard"></span> Guard Band (Buildings + TXs)</span>
+            <span><span class="dot dot-scan"></span> Scanner Drive-Test Density</span>
+          </div>
+          <div id="map-hover-info" class="map-hover-info">Hover over map or click to position area...</div>
+        </div>
+
+        <div class="area-controls">
+          <div class="field">
+            <label for="area-preset">Vienna Preset</label>
+            <select id="area-preset">
+              <option value="custom">Custom / Map Click</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="area-run-name">Run Name (saved under outputs/runs/)</label>
+            <input id="area-run-name" type="text" value="custom_area_2km" />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="area-cx">Center X (EPSG:31287 m)</label>
+              <input id="area-cx" type="number" step="50" value="622408" />
+            </div>
+            <div class="field">
+              <label for="area-cy">Center Y (EPSG:31287 m)</label>
+              <input id="area-cy" type="number" step="50" value="482129" />
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="slider-head">
+              <span>Evaluation Area Size</span>
+              <span class="slider-val" id="area-eval-val">2.0 × 2.0 km</span>
+            </div>
+            <input id="area-eval-km" type="range" min="1.0" max="6.0" step="0.5" value="2.0" />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="area-guard-margin">Guard Margin (per side)</label>
+              <select id="area-guard-margin">
+                <option value="1.0" selected>+1.0 km per side</option>
+                <option value="1.5">+1.5 km per side</option>
+                <option value="2.0">+2.0 km per side</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="area-cell-size">Grid Resolution</label>
+              <select id="area-cell-size">
+                <option value="10" selected>10 m (standard)</option>
+                <option value="15">15 m (medium/large)</option>
+                <option value="20">20 m (large area)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="checkbox-row" style="margin-bottom:8px;">
+            <input id="area-run-cal" type="checkbox" checked />
+            <span>Run Mentor-Bounded Calibration after Baseline</span>
+          </label>
+
+          <div id="area-estimate-box" class="estimate-box"></div>
+
+          <div class="field" style="margin-top:8px;">
+            <label for="area-cli-preview">Equivalent PowerShell Command</label>
+            <div class="cli-row">
+              <input id="area-cli-preview" type="text" readonly />
+              <button id="btn-copy-cli" type="button">Copy</button>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="btn-start-area-job" class="primary" type="button">Run Pipeline on Selected Area</button>
+            <button id="btn-load-area-job" class="accent-btn hidden" type="button">Load Into 3D View</button>
+          </div>
+
+          <div id="area-job-status" class="job-status hidden">
+            <div id="area-job-stage" class="job-stage"></div>
+            <pre id="area-job-log" class="job-log"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>

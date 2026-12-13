@@ -156,3 +156,5 @@ def test_auto_batch_size_ray_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     assert auto_batch_size_for_grid((200, 200), samples_per_tx=2_000_000) == 65
     assert auto_batch_size_for_grid((200, 200), samples_per_tx=10_000_000) == 20
     assert auto_batch_size_for_grid((400, 400), samples_per_tx=2_000_000) == 16
+    assert auto_batch_size_for_grid((200, 200), samples_per_tx=4_000_000, refraction=True, max_depth=5) == 7
+    assert auto_batch_size_for_grid((200, 200), samples_per_tx=2_000_000, refraction=True, max_depth=5) == 14

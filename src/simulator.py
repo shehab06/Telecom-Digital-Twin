@@ -73,8 +73,10 @@ def auto_batch_size_for_grid(
     grid_shape: tuple[int, int],
     samples_per_tx: int = 2_000_000,
     max_rays_per_launch: int = 200_000_000,
+    refraction: bool = False,
+    max_depth: int = 5,
 ) -> int:
-    """Scale single-launch TX chunk size for 4 GB VRAM while avoiding multi-call diffraction corruption."""
+    """Scale single-launch TX chunk size for 4 GB VRAM while avoiding multi-call diffraction/refraction crashes."""
     env_override = os.environ.get("VDT_BATCH_SIZE", "").strip()
     if env_override:
         try:
@@ -94,7 +96,12 @@ def auto_batch_size_for_grid(
     else:
         grid_cap = 8
 
-    ray_cap = max(1, int(max_rays_per_launch // max(1, int(samples_per_tx))))
+    eff_max_rays = (
+        min(max_rays_per_launch, 28_000_000 if int(max_depth) >= 5 else 40_000_000)
+        if refraction
+        else max_rays_per_launch
+    )
+    ray_cap = max(1, int(eff_max_rays // max(1, int(samples_per_tx))))
     return max(1, min(grid_cap, ray_cap))
 
 
@@ -120,7 +127,12 @@ def trace_cells_for_earfcn(
     step = (
         int(batch_size)
         if batch_size and batch_size > 0
-        else auto_batch_size_for_grid(ctx.grid_shape, samples_per_tx)
+        else auto_batch_size_for_grid(
+            ctx.grid_shape,
+            samples_per_tx,
+            refraction=bool(rt_cfg["refraction"]),
+            max_depth=int(rt_cfg["max_depth"]),
+        )
     )
     chunks: list[np.ndarray] = []
 
@@ -212,6 +224,7 @@ def _trace_earfcn_in_subprocess(
     pg_path: Path,
     batch_size: int,
     rt_overrides: dict[str, Any] | None,
+    adaptive_cap: list[int] | None = None,
 ) -> np.ndarray:
     """Trace an EARFCN using isolated single-solver-call subprocesses (safe under diffraction=True)."""
     child_env = os.environ.copy()
@@ -224,9 +237,18 @@ def _trace_earfcn_in_subprocess(
         if Path(snap_path).exists():
             child_env["VDT_CONFIG"] = str(snap_path)
 
+    cap = adaptive_cap if adaptive_cap is not None else [max(1, int(batch_size))]
     chunk_counter = [0]
 
     def _run_chunk_subprocess(chunk_df: pd.DataFrame) -> np.ndarray:
+        cur_cap = max(1, int(cap[0]))
+        if len(chunk_df) > cur_cap:
+            sub_parts = [
+                _run_chunk_subprocess(chunk_df.iloc[s : s + cur_cap].reset_index(drop=True))
+                for s in range(0, len(chunk_df), cur_cap)
+            ]
+            return np.concatenate(sub_parts, axis=0)
+
         chunk_counter[0] += 1
         tag = f"w{chunk_counter[0]}_{len(chunk_df)}"
         tmp_cells = pg_path.parent / f"_worker_cells_{earfcn}_{tag}.parquet"
@@ -257,9 +279,10 @@ def _trace_earfcn_in_subprocess(
 
             if len(chunk_df) > 1:
                 mid = len(chunk_df) // 2
+                cap[0] = max(1, min(cap[0], mid))
                 print(
                     f"  [Warn] EARFCN {earfcn} single-call chunk ({len(chunk_df)} cells) exited with "
-                    f"{proc.returncode}; splitting into 2 isolated single-call workers ({mid} + {len(chunk_df) - mid})...",
+                    f"{proc.returncode}; lowering adaptive batch cap to {cap[0]} and splitting ({mid} + {len(chunk_df) - mid})...",
                     flush=True,
                 )
                 left = _run_chunk_subprocess(chunk_df.iloc[:mid].reset_index(drop=True))
@@ -278,17 +301,21 @@ def _trace_earfcn_in_subprocess(
             tmp_cells.unlink(missing_ok=True)
             tmp_out.unlink(missing_ok=True)
 
-    step = max(1, int(batch_size))
     chunks: list[np.ndarray] = []
     n_total = len(sub_df)
-    n_chunks = (n_total + step - 1) // step
-    for idx, start in enumerate(range(0, n_total, step), start=1):
-        part = sub_df.iloc[start : start + step].reset_index(drop=True)
+    cursor = 0
+    chunk_idx = 0
+    while cursor < n_total:
+        step = max(1, min(int(batch_size), cap[0]))
+        part = sub_df.iloc[cursor : cursor + step].reset_index(drop=True)
+        chunk_idx += 1
+        est_chunks = chunk_idx + max(0, (n_total - cursor - len(part) + step - 1) // step)
         print(
-            f"    EARFCN {earfcn} worker {idx}/{n_chunks} ({start + len(part)}/{n_total} cells, 1 launch)...",
+            f"    EARFCN {earfcn} worker {chunk_idx}/{est_chunks} ({cursor + len(part)}/{n_total} cells, 1 launch)...",
             flush=True,
         )
         chunks.append(_run_chunk_subprocess(part))
+        cursor += len(part)
 
     pg_stack = np.concatenate(chunks, axis=0).astype(np.float32)
     np.save(pg_path, pg_stack)
@@ -334,7 +361,12 @@ def run_simulation(
     eff_batch = (
         batch_size
         if batch_size is not None
-        else auto_batch_size_for_grid((n_cells, n_cells), int(rt_effective["samples_per_tx"]))
+        else auto_batch_size_for_grid(
+            (n_cells, n_cells),
+            int(rt_effective["samples_per_tx"]),
+            refraction=bool(rt_effective["refraction"]),
+            max_depth=int(rt_effective["max_depth"]),
+        )
     )
 
     print("=" * 75, flush=True)
@@ -346,6 +378,7 @@ def run_simulation(
 
     manifest_frames: list[pd.DataFrame] = []
     earfcn_summaries: list[dict[str, Any]] = []
+    shared_cap = [max(1, int(eff_batch))]
     t_all = time.perf_counter()
 
     for earfcn in target_earfcns:
@@ -357,7 +390,7 @@ def run_simulation(
 
         pg_path = out_dir / f"path_gain_earfcn_{earfcn}.npy"
         t0 = time.perf_counter()
-        if isolate_earfcns and (len(target_earfcns) > 1 or len(sub_df) > eff_batch):
+        if isolate_earfcns and (len(target_earfcns) > 1 or len(sub_df) > shared_cap[0]):
             pg_stack = _trace_earfcn_in_subprocess(
                 cfg,
                 sub_df,
@@ -365,6 +398,7 @@ def run_simulation(
                 pg_path,
                 batch_size=eff_batch,
                 rt_overrides=rt_overrides,
+                adaptive_cap=shared_cap,
             )
         else:
             ctx = load_simulation_context(cfg)

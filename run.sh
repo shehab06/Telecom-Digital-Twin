@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# Entry point for the standalone Vienna Operator A Digital Network Twin (Linux/macOS).
+# Replaces run.ps1 with full feature parity plus optional Cloudflare Quick Tunnel support.
+#
+# Examples:
+#   ./run.sh --setup
+#   ./run.sh --all
+#   ./run.sh --run-name "exp_brick_s03" --simulate --validate --calibrate
+#   ./run.sh --run-name "stephansplatz_3km" --center-x 625600 --center-y 482900 --eval-km 3 \
+#            --prepare --build-scene --simulate --validate --calibrate
+#   ./run.sh --run-name "enb518_focus" --center-enb 518 --eval-km 2 --prepare --build-scene --simulate --validate
+#   ./run.sh --list-runs
+#   ./run.sh --gui
+#   ./run.sh --gui --tunnel
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENV="$ROOT/.venv"
+VENV_PY="$VENV/bin/python"
+SRC="$ROOT/src"
+TESTS="$ROOT/tests"
+
+# Colors (disabled when stdout is not a TTY)
+if [[ -t 1 ]]; then
+  C_CYAN='\033[0;36m'
+  C_GREEN='\033[0;32m'
+  C_YELLOW='\033[0;33m'
+  C_GRAY='\033[0;90m'
+  C_RED='\033[0;31m'
+  C_RESET='\033[0m'
+else
+  C_CYAN=''
+  C_GREEN=''
+  C_YELLOW=''
+  C_GRAY=''
+  C_RED=''
+  C_RESET=''
+fi
+
+write_step() {
+  printf "\n${C_CYAN}==> %s${C_RESET}\n" "$1"
+}
+
+usage() {
+  cat <<'EOF'
+Usage: ./run.sh [OPTIONS]
+
+Pipeline / Action Flags (both --kebab-case and -PascalCase are accepted):
+  --setup, -Setup              Create standalone .venv & install requirements.txt
+  --prepare, -Prepare          Prepare Operator A data -> data/processed/
+  --build-scene, -BuildScene   Build 3D terrain, buildings & meas_2km -> data/scene/
+  --test, -Test                Run all pytest suites (physics, what-if, GUI API)
+  --simulate, -Simulate        Run full 4-EARFCN baseline ray tracing -> outputs/baseline/
+  --validate, -Validate        Compute KPIs, metrics & 2D plots -> outputs/baseline/
+  --calibrate, -Calibrate      Run mentor-bounded calibration -> outputs/calibrated/
+  --all, -All                  Run Prepare, BuildScene, Test, Simulate, Validate, Calibrate
+  --gui, -Gui                  Launch interactive 3D & What-If GUI server
+  --list-runs, -ListRuns       List default and all named experiment runs
+
+Run & Study Area Options:
+  --run-name, -RunName NAME        Named experiment run under outputs/runs/NAME/
+  --config, -Config PATH           Optional YAML config override
+  --center-x, -CenterX FLOAT       Study area center X (EPSG:31287)
+  --center-y, -CenterY FLOAT       Study area center Y (EPSG:31287)
+  --center-lat, -CenterLat FLOAT   Study area center latitude (WGS84)
+  --center-lon, -CenterLon FLOAT   Study area center longitude (WGS84)
+  --center-enb, -CenterEnb INT     Center study area on Operator A eNB ID
+  --eval-km, -EvalKm FLOAT         Evaluation window width in km
+  --guard-km, -GuardKm FLOAT       Guard-band simulation domain width in km
+  --cell-size-m, -CellSizeM FLOAT  Evaluation grid resolution in meters
+  --python, -Python PATH           Explicit Python interpreter for creating .venv
+
+GUI & Sharing Options:
+  --host HOST                      Bind host for GUI server (default from config)
+  --port PORT                      Bind port for GUI server (default from config, 8000)
+  --tunnel                         Also expose GUI via Cloudflare Quick Tunnel (cloudflared)
+  -h, --help                       Show this help message
+EOF
+}
+
+# Parse CLI flags
+SETUP=0
+PREPARE=0
+BUILD_SCENE=0
+TEST=0
+SIMULATE=0
+VALIDATE=0
+CALIBRATE=0
+GUI=0
+ALL=0
+LIST_RUNS=0
+TUNNEL=0
+
+RUN_NAME=""
+CONFIG=""
+CENTER_X=""
+CENTER_Y=""
+CENTER_LAT=""
+CENTER_LON=""
+CENTER_ENB=""
+EVAL_KM=""
+GUARD_KM=""
+CELL_SIZE_M=""
+PYTHON_BIN=""
+GUI_HOST=""
+GUI_PORT=""
+
+require_val() {
+  if [[ $# -lt 2 || -z "${2+x}" ]]; then
+    printf "${C_RED}Error: option %s requires a value.${C_RESET}\n" "$1" >&2
+    exit 1
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  arg="$1"
+  val=""
+  if [[ "$arg" == --*=* ]]; then
+    val="${arg#*=}"
+    arg="${arg%%=*}"
+    set -- "$arg" "$val" "${@:2}"
+  fi
+
+  case "$arg" in
+    -h|--help|-Help)
+      usage
+      exit 0
+      ;;
+    --setup|-Setup)             SETUP=1; shift ;;
+    --prepare|-Prepare)         PREPARE=1; shift ;;
+    --build-scene|-BuildScene)  BUILD_SCENE=1; shift ;;
+    --test|-Test)               TEST=1; shift ;;
+    --simulate|-Simulate)       SIMULATE=1; shift ;;
+    --validate|-Validate)       VALIDATE=1; shift ;;
+    --calibrate|-Calibrate)     CALIBRATE=1; shift ;;
+    --gui|-Gui)                 GUI=1; shift ;;
+    --all|-All)                 ALL=1; shift ;;
+    --list-runs|-ListRuns)      LIST_RUNS=1; shift ;;
+    --tunnel|-Tunnel)           TUNNEL=1; shift ;;
+
+    --run-name|-RunName)        require_val "$@"; RUN_NAME="$2"; shift 2 ;;
+    --config|-Config)           require_val "$@"; CONFIG="$2"; shift 2 ;;
+    --center-x|-CenterX)        require_val "$@"; CENTER_X="$2"; shift 2 ;;
+    --center-y|-CenterY)        require_val "$@"; CENTER_Y="$2"; shift 2 ;;
+    --center-lat|-CenterLat)    require_val "$@"; CENTER_LAT="$2"; shift 2 ;;
+    --center-lon|-CenterLon)    require_val "$@"; CENTER_LON="$2"; shift 2 ;;
+    --center-enb|-CenterEnb)    require_val "$@"; CENTER_ENB="$2"; shift 2 ;;
+    --eval-km|-EvalKm)          require_val "$@"; EVAL_KM="$2"; shift 2 ;;
+    --guard-km|-GuardKm)        require_val "$@"; GUARD_KM="$2"; shift 2 ;;
+    --cell-size-m|-CellSizeM)   require_val "$@"; CELL_SIZE_M="$2"; shift 2 ;;
+    --python|-Python)           require_val "$@"; PYTHON_BIN="$2"; shift 2 ;;
+    --host|-Host)               require_val "$@"; GUI_HOST="$2"; shift 2 ;;
+    --port|-Port)               require_val "$@"; GUI_PORT="$2"; shift 2 ;;
+    *)
+      printf "${C_RED}Unknown option: %s${C_RESET}\n" "$arg" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+# Ensure NVIDIA / OptiX shared libraries are visible on Colab/Linux
+if [[ -d /usr/lib64-nvidia ]]; then
+  case ":${LD_LIBRARY_PATH:-}:" in
+    *":/usr/lib64-nvidia:"*) ;;
+    *) export LD_LIBRARY_PATH="/usr/lib64-nvidia${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+  esac
+fi
+
+initialize_venv() {
+  if [[ -x "$VENV_PY" ]]; then
+    return 0
+  fi
+
+  write_step "Creating standalone Python virtual environment in .venv"
+  if command -v uv >/dev/null 2>&1; then
+    local uv_py_arg=()
+    if [[ -n "$PYTHON_BIN" ]]; then
+      uv_py_arg=(--python "$PYTHON_BIN")
+    else
+      uv_py_arg=(--python 3.11)
+    fi
+    uv venv --seed "${uv_py_arg[@]}" "$VENV"
+    echo "  Using interpreter: $VENV_PY ($("$VENV_PY" --version 2>&1))"
+    write_step "Installing requirements from requirements.txt (via uv)"
+    uv pip install --python "$VENV_PY" -r "$ROOT/requirements.txt"
+  else
+    local py_cmd=""
+    if [[ -n "$PYTHON_BIN" ]]; then
+      py_cmd="$PYTHON_BIN"
+    elif command -v python3.11 >/dev/null 2>&1; then
+      py_cmd="$(command -v python3.11)"
+    elif command -v python3.12 >/dev/null 2>&1; then
+      py_cmd="$(command -v python3.12)"
+    elif command -v python3 >/dev/null 2>&1; then
+      py_cmd="$(command -v python3)"
+    elif command -v python >/dev/null 2>&1; then
+      py_cmd="$(command -v python)"
+    else
+      printf "${C_RED}Error: No suitable Python 3 interpreter found.${C_RESET}\n" >&2
+      exit 1
+    fi
+
+    echo "  Using interpreter: $py_cmd ($("$py_cmd" --version 2>&1))"
+    "$py_cmd" -m venv "$VENV"
+    write_step "Upgrading pip & installing requirements from requirements.txt"
+    "$VENV_PY" -m pip install --upgrade pip
+    "$VENV_PY" -m pip install -r "$ROOT/requirements.txt"
+  fi
+}
+
+invoke_py_step() {
+  local title="$1"
+  local script_name="$2"
+  local script_path="$SRC/$script_name"
+
+  if [[ ! -f "$script_path" ]]; then
+    printf "\n${C_YELLOW}[Skip] %s is not implemented yet (%s).${C_RESET}\n" "$script_name" "$title"
+    return 0
+  fi
+
+  write_step "$title"
+  local t0 t1 elapsed
+  t0="$(date +%s.%N)"
+  if ! "$VENV_PY" "$script_path"; then
+    local rc=$?
+    # Dr.Jit/OptiX can occasionally crash on first kernel compilation; retry once with cached kernels.
+    printf "${C_YELLOW}    %s failed (exit code %d) - retrying once...${C_RESET}\n" "$script_name" "$rc"
+    "$VENV_PY" "$script_path"
+  fi
+  t1="$(date +%s.%N)"
+  elapsed="$(awk -v t0="$t0" -v t1="$t1" 'BEGIN { printf "%.1f", t1 - t0 }')"
+  printf "${C_GRAY}    finished in %s s${C_RESET}\n" "$elapsed"
+}
+
+initialize_venv
+
+export PYTHONIOENCODING="utf-8"
+export PYTHONUNBUFFERED="1"
+export VDT_RUN_NAME=""
+export VDT_CONFIG=""
+
+cleanup() {
+  unset VDT_RUN_NAME VDT_CONFIG || true
+  if [[ -n "${GUI_PID:-}" ]] && kill -0 "$GUI_PID" 2>/dev/null; then
+    kill "$GUI_PID" 2>/dev/null || true
+  fi
+  if [[ -n "${TUNNEL_PID:-}" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
+    kill "$TUNNEL_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+if [[ "$LIST_RUNS" -eq 1 ]]; then
+  "$VENV_PY" "$SRC/run_setup.py" --list-runs
+  exit 0
+fi
+
+RUN_PREPARE=$(( PREPARE || ALL ))
+RUN_BUILD_SCENE=$(( BUILD_SCENE || ALL ))
+RUN_TEST=$(( TEST || ALL ))
+RUN_SIMULATE=$(( SIMULATE || ALL ))
+RUN_VALIDATE=$(( VALIDATE || ALL ))
+RUN_CALIBRATE=$(( CALIBRATE || ALL ))
+
+HAS_AREA_FLAGS=0
+if [[ -n "$CENTER_X" || -n "$CENTER_Y" || -n "$CENTER_LAT" || -n "$CENTER_LON" || \
+      -n "$CENTER_ENB" || -n "$EVAL_KM" || -n "$GUARD_KM" || -n "$CELL_SIZE_M" ]]; then
+  HAS_AREA_FLAGS=1
+fi
+
+if [[ -n "$RUN_NAME" || -n "$CONFIG" || "$HAS_AREA_FLAGS" -eq 1 ]]; then
+  setup_args=("$SRC/run_setup.py")
+  [[ -n "$RUN_NAME" ]]    && setup_args+=(--run-name "$RUN_NAME")
+  [[ -n "$CONFIG" ]]      && setup_args+=(--config "$CONFIG")
+  [[ -n "$CENTER_X" ]]    && setup_args+=(--center-x "$CENTER_X")
+  [[ -n "$CENTER_Y" ]]    && setup_args+=(--center-y "$CENTER_Y")
+  [[ -n "$CENTER_LAT" ]]  && setup_args+=(--center-lat "$CENTER_LAT")
+  [[ -n "$CENTER_LON" ]]  && setup_args+=(--center-lon "$CENTER_LON")
+  [[ -n "$CENTER_ENB" ]]  && setup_args+=(--center-enb "$CENTER_ENB")
+  [[ -n "$EVAL_KM" ]]     && setup_args+=(--eval-km "$EVAL_KM")
+  [[ -n "$GUARD_KM" ]]    && setup_args+=(--guard-km "$GUARD_KM")
+  [[ -n "$CELL_SIZE_M" ]] && setup_args+=(--cell-size-m "$CELL_SIZE_M")
+
+  if [[ "$GUI" -eq 1 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+        "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+    setup_args+=(--gui-only)
+  fi
+
+  write_step "Configuring Run & Study Area"
+  setup_out="$("$VENV_PY" "${setup_args[@]}")"
+  while IFS= read -r line; do
+    if [[ "$line" == RUN_NAME=* ]]; then
+      export VDT_RUN_NAME="${line#RUN_NAME=}"
+    elif [[ "$line" == SNAPSHOT_PATH=* ]]; then
+      export VDT_CONFIG="${line#SNAPSHOT_PATH=}"
+    elif [[ -n "$line" ]]; then
+      echo "  $line"
+    fi
+  done <<< "$setup_out"
+
+  if [[ -n "$VDT_RUN_NAME" ]]; then
+    printf "${C_GREEN}  Active Run: %s -> outputs/runs/%s/${C_RESET}\n" "$VDT_RUN_NAME" "$VDT_RUN_NAME"
+  fi
+fi
+
+if [[ "$SETUP" -eq 1 ]]; then
+  write_step "Environment ready ($VENV_PY)"
+  "$VENV_PY" --version
+fi
+
+if [[ "$RUN_PREPARE" -eq 1 ]]; then
+  invoke_py_step "Preparing Operator A data (prepare_data.py)" "prepare_data.py"
+fi
+
+if [[ "$RUN_BUILD_SCENE" -eq 1 ]]; then
+  invoke_py_step "Building 3D terrain & building scene (build_scene.py)" "build_scene.py"
+fi
+
+if [[ "$RUN_SIMULATE" -eq 1 ]]; then
+  invoke_py_step "Running multi-band baseline simulation (simulator.py)" "simulator.py"
+fi
+
+if [[ "$RUN_VALIDATE" -eq 1 ]]; then
+  invoke_py_step "Validating baseline against measurements (validate.py)" "validate.py"
+fi
+
+if [[ "$RUN_CALIBRATE" -eq 1 ]]; then
+  invoke_py_step "Running bounded calibration (calibrate.py)" "calibrate.py"
+fi
+
+if [[ "$RUN_TEST" -eq 1 ]]; then
+  if [[ -d "$TESTS" ]] && compgen -G "$TESTS/test_*.py" >/dev/null; then
+    write_step "Running physics & geometry tests (pytest)"
+    "$VENV_PY" -m pytest "$TESTS" -v
+  else
+    printf "\n${C_YELLOW}[Skip] No test_*.py files found yet in %s.${C_RESET}\n" "$TESTS"
+  fi
+fi
+
+if [[ "$GUI" -eq 1 ]]; then
+  app_path="$SRC/app.py"
+  if [[ ! -f "$app_path" ]]; then
+    printf "\n${C_YELLOW}[Skip] app.py is not implemented yet (Interactive GUI).${C_RESET}\n"
+  else
+    write_step "Starting Interactive 3D & What-If GUI"
+    gui_args=("$app_path")
+    [[ -n "$VDT_RUN_NAME" ]] && gui_args+=(--run-name "$VDT_RUN_NAME")
+    [[ -n "$VDT_CONFIG" ]]   && gui_args+=(--config "$VDT_CONFIG")
+    [[ -n "$GUI_HOST" ]]     && gui_args+=(--host "$GUI_HOST")
+    [[ -n "$GUI_PORT" ]]     && gui_args+=(--port "$GUI_PORT")
+
+    if [[ "$TUNNEL" -eq 1 ]]; then
+      if ! command -v cloudflared >/dev/null 2>&1; then
+        printf "${C_RED}Error: --tunnel requested, but cloudflared is not installed.${C_RESET}\n" >&2
+        exit 1
+      fi
+      effective_port="${GUI_PORT:-8000}"
+      "$VENV_PY" "${gui_args[@]}" &
+      GUI_PID=$!
+      write_step "Opening Cloudflare Quick Tunnel to http://localhost:${effective_port}"
+      cloudflared tunnel --url "http://localhost:${effective_port}" &
+      TUNNEL_PID=$!
+      wait "$GUI_PID"
+    else
+      "$VENV_PY" "${gui_args[@]}"
+    fi
+  fi
+fi
+
+if [[ "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+      "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 && "$GUI" -eq 0 ]]; then
+  printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --list-runs, or --gui.${C_RESET}\n"
+fi

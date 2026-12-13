@@ -200,46 +200,38 @@ def crop_area_rasters(cfg: dict[str, Any], force: bool = False) -> dict[str, Any
     bkm_tif = Path(paths["raw_bkm_tif"])
     glm_tif = Path(paths["raw_glm_tif"])
 
-    if bkm_tif.exists() and glm_tif.exists():
-        t0 = time.perf_counter()
-        bkm_1m, _ = crop_geotiff_exact_1m(bkm_tif, cx, cy, sim_half, nodata_fill="zero")
-        glm_1m, _ = crop_geotiff_exact_1m(glm_tif, cx, cy, sim_half, nodata_fill="median")
-        center_elev = float(glm_1m[n // 2, n // 2])
-        np.save(bkm_out, bkm_1m)
-        np.save(glm_out, glm_1m)
-        meta = {
-            "source": "geotiff_window",
-            "center_x": cx,
-            "center_y": cy,
-            "sim_half_m": sim_half,
-            "eval_half_m": eval_half,
-            "center_elev_m": center_elev,
-            "shape": [n, n],
-            "crop_runtime_s": float(time.perf_counter() - t0),
-        }
-        with meta_out.open("w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=2)
-        print(
-            f"Cropped GeoTIFFs -> {n}x{n} in {meta['crop_runtime_s']:.2f}s | "
-            f"center=({cx:.1f}, {cy:.1f}) | center_elev={center_elev:.2f} m"
+    if not (bkm_tif.exists() and glm_tif.exists()):
+        raise FileNotFoundError(
+            f"Full Vienna GeoTIFFs not found ({bkm_tif}, {glm_tif})."
         )
-        return meta
 
-    # Fallback: legacy pre-cropped 4km numpy files when GeoTIFFs are absent
-    raw_meta_p = Path(paths["raw_raster_meta_json"])
-    if raw_meta_p.exists():
-        with raw_meta_p.open("r", encoding="utf-8") as f:
-            raw_meta = json.load(f)
-        if _meta_matches(raw_meta, cx, cy, sim_half):
-            return raw_meta
-
-    raise FileNotFoundError(
-        f"Full Vienna GeoTIFFs not found ({bkm_tif}, {glm_tif}) and requested area does not match legacy 4 km crop."
+    t0 = time.perf_counter()
+    bkm_1m, _ = crop_geotiff_exact_1m(bkm_tif, cx, cy, sim_half, nodata_fill="zero")
+    glm_1m, _ = crop_geotiff_exact_1m(glm_tif, cx, cy, sim_half, nodata_fill="median")
+    center_elev = float(glm_1m[n // 2, n // 2])
+    np.save(bkm_out, bkm_1m)
+    np.save(glm_out, glm_1m)
+    meta = {
+        "source": "geotiff_window",
+        "center_x": cx,
+        "center_y": cy,
+        "sim_half_m": sim_half,
+        "eval_half_m": eval_half,
+        "center_elev_m": center_elev,
+        "shape": [n, n],
+        "crop_runtime_s": float(time.perf_counter() - t0),
+    }
+    with meta_out.open("w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+    print(
+        f"Cropped GeoTIFFs -> {n}x{n} in {meta['crop_runtime_s']:.2f}s | "
+        f"center=({cx:.1f}, {cy:.1f}) | center_elev={center_elev:.2f} m"
     )
+    return meta
 
 
 def load_active_rasters(cfg: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-    """Load the active run's BKM, GLM, and raster metadata (crop first, legacy fallback second)."""
+    """Load the active run's cropped BKM, GLM, and raster metadata."""
     paths = cfg["paths"]
     proc_dir = Path(paths["processed_dir"])
     bkm_crop = proc_dir / "bkm_crop.npy"
@@ -251,9 +243,10 @@ def load_active_rasters(cfg: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
             meta = json.load(f)
         return np.load(bkm_crop), np.load(glm_crop), meta
 
-    with Path(paths["raw_raster_meta_json"]).open("r", encoding="utf-8") as f:
-        meta = json.load(f)
-    return np.load(paths["raw_bkm_npy"]), np.load(paths["raw_glm_npy"]), meta
+    raise FileNotFoundError(
+        f"Cropped rasters not found in {proc_dir} (expected bkm_crop.npy, glm_crop.npy, raster_meta.json). "
+        "Run prepare_data.py (--prepare) first."
+    )
 
 
 def resolve_center_from_enb(cfg: dict[str, Any], enb_id: int) -> tuple[float, float]:

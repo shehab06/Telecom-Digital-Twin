@@ -21,8 +21,8 @@ from src.config import list_saved_runs, load_config, sanitize_run_name
 from src.run_setup import configure_named_run
 
 
-def test_westbahnhof_geotiff_crop_matches_legacy_and_glm() -> None:
-    """Windowed GeoTIFF crop matches legacy bkm_4km.npy exactly and glm_4km.npy sub-centimeter."""
+def test_westbahnhof_geotiff_crop() -> None:
+    """Windowed GeoTIFF crop produces valid 4000x4000 BKM and GLM rasters for Westbahnhof."""
     cfg = load_config()
     paths = cfg["paths"]
     bkm_tif = paths["raw_bkm_tif"]
@@ -30,17 +30,15 @@ def test_westbahnhof_geotiff_crop_matches_legacy_and_glm() -> None:
     assert bkm_tif.exists() and glm_tif.exists()
 
     bkm_crop, _ = crop_geotiff_exact_1m(bkm_tif, 622408.0, 482129.0, 2000.0, nodata_fill="zero")
-    legacy_bkm = np.load(paths["raw_bkm_npy"])
     assert bkm_crop.shape == (4000, 4000)
-    assert np.allclose(bkm_crop, legacy_bkm, atol=1e-5)
+    assert np.isfinite(bkm_crop).all()
+    assert float(bkm_crop.min()) >= 0.0
+    assert float(bkm_crop.max()) > 20.0
 
     glm_crop, _ = crop_geotiff_exact_1m(glm_tif, 622408.0, 482129.0, 2000.0, nodata_fill="median")
-    legacy_glm = np.load(paths["raw_glm_npy"])
     assert glm_crop.shape == (4000, 4000)
-    glm_diff = np.abs(glm_crop - legacy_glm)
-    assert float(np.median(glm_diff)) < 0.02
-    assert float(np.percentile(glm_diff, 95)) < 0.08
-    assert abs(float(glm_crop[2000, 2000] - legacy_glm[2000, 2000])) < 0.05
+    assert np.isfinite(glm_crop).all()
+    assert 5.0 < float(glm_crop[2000, 2000]) < 120.0
 
 
 def test_second_vienna_area_crop_and_out_of_bounds(tmp_path: Path) -> None:

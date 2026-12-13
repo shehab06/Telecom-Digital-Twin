@@ -23,6 +23,7 @@ from src.rf_model import (
     path_gain_to_rsrp_dbm,
     sector_orientation_rad,
 )
+from src.simulator import auto_batch_size_for_grid
 
 
 def test_earfcn_mapping() -> None:
@@ -146,3 +147,12 @@ def test_itu_material_sub_1ghz() -> None:
     configure_scene_rf(scene, 801.0e6, cfg["rf"])
     freq_val = float(scene.frequency[0] if hasattr(scene.frequency, "__len__") else scene.frequency)
     assert freq_val == pytest.approx(801.0e6)
+
+
+def test_auto_batch_size_ray_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify ray-budget batching caps total rays per OptiX launch across grid and sample counts."""
+    monkeypatch.delenv("VDT_BATCH_SIZE", raising=False)
+    assert auto_batch_size_for_grid((200, 200), samples_per_tx=3_000_000) == 65
+    assert auto_batch_size_for_grid((200, 200), samples_per_tx=2_000_000) == 65
+    assert auto_batch_size_for_grid((200, 200), samples_per_tx=10_000_000) == 20
+    assert auto_batch_size_for_grid((400, 400), samples_per_tx=2_000_000) == 16

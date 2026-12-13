@@ -18,7 +18,7 @@ if __package__ is None or __package__ == "":
 from src.config import load_config
 from src.kpi_engine import load_simulation_cache, local_xy_to_grid_rc
 from src.rf_model import path_gain_to_rsrp_dbm
-from src.simulator import load_simulation_context, run_simulation, trace_cells_for_earfcn
+from src.simulator import _trace_earfcn_in_subprocess, load_simulation_context, run_simulation
 from src.validate import compute_error_metrics, run_validation
 
 
@@ -89,16 +89,18 @@ def _pick_best_candidate(results: list[dict[str, Any]], min_hit_pct: float) -> d
 
 
 def _trace_and_score_stage(
-    ctx: Any,
+    cfg: dict[str, Any],
+    cal_dir: Path,
+    stage_tag: str,
     sector_specs: list[dict[str, Any]],
     candidates_by_sec: list[list[tuple[float, float, float]]],
     rt_search: dict[str, Any],
     min_meas: float,
     min_sim: float,
     feeder_loss: float,
-    batch_size: int = 64,
+    batch_size: int = 96,
 ) -> list[list[dict[str, Any]]]:
-    """Batch virtual TX candidates across all sectors sharing each EARFCN to avoid solver overhead."""
+    """Batch virtual TX candidates per EARFCN in isolated single-call GPU worker subprocesses."""
     by_earfcn: dict[int, list[int]] = {}
     for sec_i, spec in enumerate(sector_specs):
         by_earfcn.setdefault(int(spec["rep_earfcn"]), []).append(sec_i)
@@ -123,9 +125,18 @@ def _trace_and_score_stage(
             slices.append((sec_i, cursor, cursor + len(cands)))
             cursor += len(cands)
 
-        pg_all = trace_cells_for_earfcn(
-            ctx, pd.DataFrame(cand_rows), ch, rt_overrides=rt_search, batch_size=batch_size
-        )
+        tmp_pg = cal_dir / f"_cal_{stage_tag}_earfcn_{ch}.npy"
+        try:
+            pg_all = _trace_earfcn_in_subprocess(
+                cfg,
+                pd.DataFrame(cand_rows),
+                ch,
+                tmp_pg,
+                batch_size=batch_size,
+                rt_overrides=rt_search,
+            )
+        finally:
+            tmp_pg.unlink(missing_ok=True)
         for sec_i, s0, s1 in slices:
             spec = sector_specs[sec_i]
             all_results[sec_i] = _score_sector_candidates(
@@ -217,7 +228,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
     cal_dir = paths["calibrated_dir"]
     cal_dir.mkdir(parents=True, exist_ok=True)
-    search_batch_size = max(8, min(64, int(64 * 40_000 / max(1, n_cells * n_cells))))
+    search_batch_size = max(8, min(96, int(96 * 40_000 / max(1, n_cells * n_cells))))
 
     cells_df = pd.read_parquet(paths["cells_parquet"])
     scan_df = pd.read_parquet(paths["scanner_parquet"])
@@ -237,13 +248,12 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     scan_train = scan_match[scan_match["is_train"]].merge(cell_sec_map, on="cell_id", how="inner")
 
-    print("=" * 75)
-    print("PHASE 5: MENTOR-BOUNDED CALIBRATION")
-    print(f"Bounds: height ±{b_height}m | azimuth ±{b_az}° | RS power ±{b_power} dBm | etilt ±{b_etilt}°")
-    print(f"Spatial Split: {int(scan_match['is_train'].sum()):,} train / {int((~scan_match['is_train']).sum()):,} holdout matched rows")
-    print("=" * 75)
+    print("=" * 75, flush=True)
+    print("PHASE 5: MENTOR-BOUNDED CALIBRATION", flush=True)
+    print(f"Bounds: height ±{b_height}m | azimuth ±{b_az}° | RS power ±{b_power} dBm | etilt ±{b_etilt}°", flush=True)
+    print(f"Spatial Split: {int(scan_match['is_train'].sum()):,} train / {int((~scan_match['is_train']).sum()):,} holdout matched rows", flush=True)
+    print("=" * 75, flush=True)
 
-    ctx = load_simulation_context(cfg)
     rt_search = {
         "samples_per_tx": 500_000,
         "max_depth": int(cfg["ray_tracing"]["max_depth"]),
@@ -254,20 +264,24 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
     # Pre-check roof Z under each unique TX coordinate so height_m - 2m never drops below roof
     roof_z_cache: dict[tuple[float, float], float] = {}
-    for _, r in cells_df[["local_x", "local_y", "tx_z_m", "terrain_z"]].drop_duplicates().iterrows():
-        key = (float(r["local_x"]), float(r["local_y"]))
-        if key in roof_z_cache:
-            continue
-        ray_dn = mi.Ray3f(
-            mi.Point3f(key[0], key[1], float(r["tx_z_m"]) + 200.0),
-            mi.Vector3f(0.0, 0.0, -1.0),
-        )
-        si_dn = ctx.scene.mi_scene.ray_intersect(ray_dn)
-        roof_z_cache[key] = (
-            float((float(r["tx_z_m"]) + 200.0) - float(si_dn.t[0]))
-            if bool(si_dn.is_valid()[0])
-            else float(r["terrain_z"])
-        )
+    ctx = load_simulation_context(cfg)
+    try:
+        for _, r in cells_df[["local_x", "local_y", "tx_z_m", "terrain_z"]].drop_duplicates().iterrows():
+            key = (float(r["local_x"]), float(r["local_y"]))
+            if key in roof_z_cache:
+                continue
+            ray_dn = mi.Ray3f(
+                mi.Point3f(key[0], key[1], float(r["tx_z_m"]) + 200.0),
+                mi.Vector3f(0.0, 0.0, -1.0),
+            )
+            si_dn = ctx.scene.mi_scene.ray_intersect(ray_dn)
+            roof_z_cache[key] = (
+                float((float(r["tx_z_m"]) + 200.0) - float(si_dn.t[0]))
+                if bool(si_dn.is_valid()[0])
+                else float(r["terrain_z"])
+            )
+    finally:
+        del ctx
 
     sector_groups = list(cells_df.groupby(["enb_id", "azimuth_deg"]))
     active_specs: list[dict[str, Any]] = []
@@ -312,7 +326,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         coarse_az = [-b_az, -15.0, -5.0, 0.0, 5.0, 15.0, b_az]
         cands_a1 = [[(d_az, 0.0, 0.0) for d_az in coarse_az] for _ in active_specs]
         res_a1_all = _trace_and_score_stage(
-            ctx, active_specs, cands_a1, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
+            cfg, cal_dir, "a1", active_specs, cands_a1, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
 
         base_res_all: list[dict[str, Any]] = []
@@ -326,12 +340,12 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
             az0 = best_r["delta_az"]
             fine_az = sorted({float(np.clip(az0 + d, -b_az, b_az)) for d in (-5.0, -2.5, 0.0, 2.5, 5.0)})
             cands_a2.append([(a, 0.0, 0.0) for a in fine_az])
-        print(f"  Stage A1 (coarse azimuth, {len(active_specs)} sectors) finished in {time.perf_counter() - t_search0:.1f}s")
+        print(f"  Stage A1 (coarse azimuth, {len(active_specs)} sectors) finished in {time.perf_counter() - t_search0:.1f}s", flush=True)
 
         # Stage A2: Fine azimuth sweep
         t_a2 = time.perf_counter()
         res_a2_all = _trace_and_score_stage(
-            ctx, active_specs, cands_a2, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
+            cfg, cal_dir, "a2", active_specs, cands_a2, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
         cands_b: list[list[tuple[float, float, float]]] = []
         for spec, base_r, best_a1, res_a2 in zip(active_specs, base_res_all, best_a1_all, res_a2_all):
@@ -350,14 +364,14 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
                 if float(rep_row["electrical_tilt_deg"]) + det >= 0.0
             ]
             cands_b.append([(best_az, dh, det) for dh in valid_dh for det in valid_det])
-        print(f"  Stage A2 (fine azimuth) finished in {time.perf_counter() - t_a2:.1f}s")
+        print(f"  Stage A2 (fine azimuth) finished in {time.perf_counter() - t_a2:.1f}s", flush=True)
 
         # Stage B: Height (+-2m) x Electrical tilt (+-2 deg)
         t_b = time.perf_counter()
         res_b_all = _trace_and_score_stage(
-            ctx, active_specs, cands_b, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
+            cfg, cal_dir, "b", active_specs, cands_b, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
-        print(f"  Stage B (height x tilt) finished in {time.perf_counter() - t_b:.1f}s")
+        print(f"  Stage B (height x tilt) finished in {time.perf_counter() - t_b:.1f}s", flush=True)
 
         for spec, base_r, res_b in zip(active_specs, base_res_all, res_b_all):
             best_b = _pick_best_candidate(res_b, base_r["hit_pct"] - 5.0)

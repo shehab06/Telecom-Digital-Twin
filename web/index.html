@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vienna Operator A Digital Network Twin — 3D &amp; What-If GUI</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 </head>
@@ -16,8 +16,10 @@
     </div>
     <div class="topbar-controls">
       <label for="run-select">Run:</label>
-      <select id="run-select" style="width:auto;max-width:190px"></select>
-      <button id="btn-area-picker" class="accent-btn" type="button">Select Area (Vienna Map)</button>
+      <select id="run-select" style="width:auto;max-width:170px"></select>
+      <button id="btn-pipeline-studio" class="accent-btn" type="button">Pipeline &amp; Config</button>
+      <button id="btn-results-dashboard" class="accent-btn" type="button">Run Results</button>
+      <button id="btn-area-picker" class="accent-btn" type="button">Area Map</button>
       <label for="base-source">Model:</label>
       <select id="base-source" style="width:auto"></select>
       <button id="btn-cam-3d" type="button">3D Orbit</button>
@@ -41,14 +43,17 @@
       </div>
 
       <div class="card">
-        <h2>Compose Edit</h2>
+        <div class="card-head-row">
+          <h2>Compose Edit</h2>
+          <button id="btn-focus-selected" type="button" class="mini-btn" title="Center 3D camera on selected tower/cell">Focus Map</button>
+        </div>
         <div class="field-row">
           <div class="field">
             <label for="edit-scope">Target Scope</label>
             <select id="edit-scope">
-              <option value="sector">Physical Sector</option>
+              <option value="sector">Physical Sector (Azimuth)</option>
+              <option value="cell">Single Cell (Tilt)</option>
               <option value="enb">Tower (eNB)</option>
-              <option value="cell">Single Cell</option>
               <option value="earfcn">Carrier (EARFCN)</option>
               <option value="zone">Radial Zone</option>
               <option value="all">All Cells</option>
@@ -61,6 +66,7 @@
             </select>
           </div>
         </div>
+        <div id="scope-rule-note" class="scope-note">Sector scope: Azimuth changes allowed (tilt is per cell).</div>
 
         <div id="scope-enb-wrap" class="field">
           <label for="edit-enb">Tower (eNB)</label>
@@ -88,7 +94,7 @@
           </div>
         </div>
 
-        <div class="field">
+        <div class="field" id="wrap-sl-power">
           <div class="slider-head">
             <span>Δ RS Power (dBm)</span>
             <span class="slider-val" id="val-power">0.0 dB</span>
@@ -96,7 +102,7 @@
           <input id="sl-power" type="range" min="-6" max="6" step="0.5" value="0" />
         </div>
 
-        <div class="field">
+        <div class="field" id="wrap-sl-etilt">
           <div class="slider-head">
             <span>Δ Electrical Tilt (°)</span>
             <span class="slider-val" id="val-etilt">0.0°</span>
@@ -104,7 +110,7 @@
           <input id="sl-etilt" type="range" min="-6" max="6" step="0.5" value="0" />
         </div>
 
-        <div class="field">
+        <div class="field" id="wrap-sl-mtilt">
           <div class="slider-head">
             <span>Δ Mechanical Tilt (°)</span>
             <span class="slider-val" id="val-mtilt">0.0°</span>
@@ -112,7 +118,7 @@
           <input id="sl-mtilt" type="range" min="-5" max="10" step="0.5" value="0" />
         </div>
 
-        <div class="field">
+        <div class="field" id="wrap-sl-az">
           <div class="slider-head">
             <span>Δ Azimuth (°)</span>
             <span class="slider-val" id="val-az">0°</span>
@@ -120,7 +126,7 @@
           <input id="sl-az" type="range" min="-45" max="45" step="1" value="0" />
         </div>
 
-        <div class="field">
+        <div class="field" id="wrap-sl-height">
           <div class="slider-head">
             <span>Δ Antenna Height (m)</span>
             <span class="slider-val" id="val-height">0.0 m</span>
@@ -169,10 +175,28 @@
           </select>
           <label for="view-mode">Layer</label>
           <select id="view-mode">
-            <option value="baseline">Baseline</option>
+            <option value="simulated">Simulated (Active)</option>
+            <option value="calibrated">Simulated (Calibrated)</option>
+            <option value="baseline">Simulated (Baseline)</option>
             <option value="whatif">What-If</option>
-            <option value="delta">Delta (What-If − Base)</option>
+            <option value="measured">Measured (Scanner)</option>
+            <option value="delta">Delta (A − B)</option>
           </select>
+          <span id="toolbar-delta-pair" class="toolbar-delta hidden">
+            <select id="tb-cmp-a" title="Source A">
+              <option value="calibrated" selected>Simulated (Calibrated)</option>
+              <option value="baseline">Simulated (Baseline)</option>
+              <option value="whatif">What-If</option>
+              <option value="measured">Measured</option>
+            </select>
+            <span>−</span>
+            <select id="tb-cmp-b" title="Source B">
+              <option value="baseline" selected>Simulated (Baseline)</option>
+              <option value="calibrated">Simulated (Calibrated)</option>
+              <option value="measured">Measured</option>
+              <option value="whatif">What-If</option>
+            </select>
+          </span>
           <label for="view-earfcn">Carrier</label>
           <select id="view-earfcn">
             <option value="all">All Bands (Composite)</option>
@@ -183,6 +207,7 @@
           <label for="sl-bldg-opacity">Opacity</label>
           <input id="sl-bldg-opacity" type="range" min="0.1" max="1" step="0.05" value="0.75" style="width:70px" />
           <label class="checkbox-row"><input id="chk-sectors" type="checkbox" checked /> Sectors</label>
+          <button id="btn-color-panel" type="button" class="mini-btn accent-btn" title="Customize heatmap palette & 3D scene colors">Colors</button>
         </div>
       </div>
 
@@ -191,8 +216,88 @@
           <div>Running Simulation...</div>
           <div style="font-size:12px;color:var(--muted)" id="loading-sub">Updating radio map</div>
         </div>
-        <div class="selection-pill" id="selection-pill">
-          Click any tower mast or sector wedge to inspect &amp; edit. Drag: Rotate | Right-drag: Pan | Scroll: Zoom
+        <div class="selection-hud">
+          <div class="selection-pill" id="selection-pill">
+            Click any tower, sector wedge, or carrier arc on the map to select &amp; highlight. Drag: Rotate | Right-drag: Pan | Scroll: Zoom
+          </div>
+          <div id="selection-cells" class="selection-cells hidden"></div>
+        </div>
+        <div id="color-popover" class="color-popover hidden">
+          <div class="color-popover-head">
+            <span>Color &amp; Palette Studio</span>
+            <button id="btn-color-close" type="button" class="mini-btn">×</button>
+          </div>
+          <div class="color-preset-row">
+            <button type="button" class="mini-btn" data-theme-preset="midnight">Midnight</button>
+            <button type="button" class="mini-btn" data-theme-preset="contrast">Hi-Contrast</button>
+            <button type="button" class="mini-btn" data-theme-preset="daylight">Daylight</button>
+            <button type="button" class="mini-btn" data-theme-preset="colorblind">Colorblind</button>
+          </div>
+          <div class="cfg-section-title" style="margin-top:8px;">Heatmap Palettes</div>
+          <div class="field">
+            <label for="clr-cmap-rsrp">RSRP Colormap</label>
+            <select id="clr-cmap-rsrp">
+              <option value="turbo">Turbo (Default)</option>
+              <option value="viridis">Viridis</option>
+              <option value="plasma">Plasma</option>
+              <option value="inferno">Inferno</option>
+              <option value="magma">Magma</option>
+              <option value="cividis">Cividis (Colorblind-Safe)</option>
+              <option value="jet">Jet</option>
+              <option value="Spectral">Spectral</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="clr-cmap-sinr">SINR Colormap</label>
+            <select id="clr-cmap-sinr">
+              <option value="coolwarm">Coolwarm (Default)</option>
+              <option value="viridis">Viridis</option>
+              <option value="turbo">Turbo</option>
+              <option value="RdYlGn">Red-Yellow-Green</option>
+              <option value="Spectral">Spectral</option>
+              <option value="plasma">Plasma</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="clr-cmap-delta">Delta (A − B) Colormap</label>
+            <select id="clr-cmap-delta">
+              <option value="auto">Auto (RdYlGn / RdBu_r)</option>
+              <option value="RdYlGn">Red-Yellow-Green</option>
+              <option value="RdBu_r">Blue-White-Red (RdBu_r)</option>
+              <option value="bwr">Blue-White-Red (bwr)</option>
+              <option value="PiYG">Pink-Green (PiYG)</option>
+              <option value="PRGn">Purple-Green (PRGn)</option>
+              <option value="PuOr">Purple-Orange (PuOr)</option>
+              <option value="Spectral">Spectral</option>
+            </select>
+          </div>
+          <div class="field-row" style="align-items:flex-end;">
+            <div class="field">
+              <label for="clr-vmin">Min dB/dBm</label>
+              <input id="clr-vmin" type="number" step="1" placeholder="Auto" />
+            </div>
+            <div class="field">
+              <label for="clr-vmax">Max dB/dBm</label>
+              <input id="clr-vmax" type="number" step="1" placeholder="Auto" />
+            </div>
+          </div>
+          <div class="btn-row" style="margin-bottom:8px;">
+            <button id="btn-clr-auto-scale" type="button" class="mini-btn" style="width:100%;">Auto Range</button>
+          </div>
+          <div class="cfg-section-title">3D Map Colors</div>
+          <div class="color-grid">
+            <label class="color-item"><input id="clr-buildings" type="color" value="#6c829e" /><span>Buildings</span></label>
+            <label class="color-item"><input id="clr-tower" type="color" value="#e879f9" /><span>Tower Mast</span></label>
+            <label class="color-item"><input id="clr-sector" type="color" value="#ff4081" /><span>Sector Wedge</span></label>
+            <label class="color-item"><input id="clr-modified" type="color" value="#00bcd4" /><span>Modified Sec</span></label>
+            <label class="color-item"><input id="clr-selected" type="color" value="#22c55e" /><span>Selected</span></label>
+            <label class="color-item"><input id="clr-sel-cell" type="color" value="#facc15" /><span>Selected Cell</span></label>
+            <label class="color-item"><input id="clr-bg" type="color" value="#070a10" /><span>Viewport BG</span></label>
+            <label class="color-item"><input id="clr-nan" type="color" value="#161a22" /><span>No-Data Map</span></label>
+          </div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="btn-color-reset" type="button" class="danger" style="width:100%;">Reset Colors</button>
+          </div>
         </div>
         <div class="hud-overlay">
           <div class="legend-title" id="legend-title">Composite RSRP (dBm)</div>
@@ -217,6 +322,45 @@
       <div class="card">
         <h2 id="kpi-title">Outdoor 2 km KPIs</h2>
         <div class="kpi-grid" id="kpi-grid"></div>
+      </div>
+
+      <div class="card" id="val-error-card">
+        <div class="card-head-row">
+          <h2>Validation &amp; RSRP Error</h2>
+          <button id="btn-open-results-inline" type="button" class="mini-btn" title="Open full Run Results dashboard">Full Results</button>
+        </div>
+        <div id="val-error-sub" class="cmp-sub">Loading validation error summary...</div>
+        <div class="kpi-grid" id="val-error-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head-row">
+          <h2>Delta Comparison (A − B)</h2>
+          <button id="btn-cmp-map" type="button" class="mini-btn" title="Display this delta heatmap on the 3D map">Show on Map</button>
+        </div>
+        <div class="cmp-presets">
+          <button type="button" class="mini-btn" data-cmp-pair="calibrated,baseline">Cal − Base</button>
+          <button type="button" class="mini-btn" data-cmp-pair="calibrated,measured">Cal − Meas</button>
+          <button type="button" class="mini-btn" data-cmp-pair="baseline,measured">Base − Meas</button>
+          <button type="button" class="mini-btn" data-cmp-pair="whatif,active">What-If − Active</button>
+        </div>
+        <div class="cmp-controls">
+          <select id="cmp-a">
+            <option value="calibrated" selected>Simulated (Calibrated)</option>
+            <option value="baseline">Simulated (Baseline)</option>
+            <option value="whatif">What-If</option>
+            <option value="measured">Measured</option>
+          </select>
+          <button id="btn-cmp-swap" type="button" class="mini-btn" title="Swap A and B">⇄</button>
+          <select id="cmp-b">
+            <option value="baseline" selected>Simulated (Baseline)</option>
+            <option value="calibrated">Simulated (Calibrated)</option>
+            <option value="measured">Measured</option>
+            <option value="whatif">What-If</option>
+          </select>
+        </div>
+        <div id="cmp-sub" class="cmp-sub">Loading paired outdoor grid statistics...</div>
+        <div class="kpi-grid" id="cmp-grid"></div>
       </div>
 
       <div class="card">
@@ -350,6 +494,293 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=4"></script>
+  <!-- PIPELINE & CONFIG STUDIO MODAL -->
+  <div id="pipeline-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2>Pipeline &amp; Configuration Studio</h2>
+          <div class="modal-sub">Edit YAML/parameters, save configs, launch any pipeline stage, and manage saved runs directly from the GUI.</div>
+        </div>
+        <button id="btn-pipeline-close" type="button">Close ×</button>
+      </div>
+
+      <div class="modal-body studio-grid">
+        <!-- LEFT: CONFIG EDITOR -->
+        <div class="studio-col">
+          <div class="studio-bar">
+            <div class="field" style="margin:0;flex:1">
+              <label for="cfg-source-select">Load Config / Run Snapshot</label>
+              <select id="cfg-source-select"></select>
+            </div>
+            <button id="btn-cfg-load" type="button" style="align-self:flex-end">Load</button>
+            <div class="tab-pills" style="align-self:flex-end">
+              <button id="tab-cfg-form" type="button" class="tab-btn active">Form</button>
+              <button id="tab-cfg-yaml" type="button" class="tab-btn">Raw YAML</button>
+            </div>
+          </div>
+
+          <div id="cfg-form-wrap" class="cfg-scroll">
+            <div class="cfg-section-title">Domain &amp; Grid</div>
+            <div class="field-row-3">
+              <div class="field"><label for="cfg-cx">Center X (m)</label><input id="cfg-cx" type="number" step="10" /></div>
+              <div class="field"><label for="cfg-cy">Center Y (m)</label><input id="cfg-cy" type="number" step="10" /></div>
+              <div class="field"><label for="cfg-rx-h">RX Height (m)</label><input id="cfg-rx-h" type="number" step="0.1" /></div>
+              <div class="field"><label for="cfg-eval-half">Eval Half (m)</label><input id="cfg-eval-half" type="number" step="100" /></div>
+              <div class="field"><label for="cfg-sim-half">Guard Half (m)</label><input id="cfg-sim-half" type="number" step="100" /></div>
+              <div class="field"><label for="cfg-cell-size">Cell Size (m)</label><input id="cfg-cell-size" type="number" step="1" /></div>
+            </div>
+
+            <div class="cfg-section-title">3D Scene &amp; Materials</div>
+            <div class="field-row-3">
+              <div class="field">
+                <label for="cfg-bldg-mat">Building Mat</label>
+                <select id="cfg-bldg-mat">
+                  <option value="concrete">concrete</option>
+                  <option value="brick">brick</option>
+                  <option value="glass">glass</option>
+                  <option value="wood">wood</option>
+                  <option value="metal">metal</option>
+                </select>
+              </div>
+              <div class="field"><label for="cfg-bldg-scat">Bldg Scatter</label><input id="cfg-bldg-scat" type="number" min="0" max="1" step="0.05" /></div>
+              <div class="field"><label for="cfg-terrain-step">Terrain Step (m)</label><input id="cfg-terrain-step" type="number" step="1" /></div>
+              <div class="field">
+                <label for="cfg-gnd-mat">Ground Mat</label>
+                <select id="cfg-gnd-mat">
+                  <option value="very_dry_ground">very_dry_ground</option>
+                  <option value="medium_dry_ground">medium_dry_ground</option>
+                  <option value="wet_ground">wet_ground</option>
+                  <option value="concrete">concrete</option>
+                </select>
+              </div>
+              <div class="field"><label for="cfg-gnd-scat">Ground Scatter</label><input id="cfg-gnd-scat" type="number" min="0" max="1" step="0.05" /></div>
+              <div class="field"><label for="cfg-bldg-min-h">Min Bldg H (m)</label><input id="cfg-bldg-min-h" type="number" step="0.5" /></div>
+              <div class="field"><label for="cfg-tx-clear">TX Clearance (m)</label><input id="cfg-tx-clear" type="number" step="0.5" /></div>
+            </div>
+
+            <div class="cfg-section-title">RF &amp; Carriers</div>
+            <div class="earfcn-checks">
+              <label class="checkbox-row"><input type="checkbox" class="cfg-earfcn-chk" value="6250" /> 6250 (801 MHz)</label>
+              <label class="checkbox-row"><input type="checkbox" class="cfg-earfcn-chk" value="1700" /> 1700 (1855 MHz)</label>
+              <label class="checkbox-row"><input type="checkbox" class="cfg-earfcn-chk" value="1871" /> 1871 (1872 MHz)</label>
+              <label class="checkbox-row"><input type="checkbox" class="cfg-earfcn-chk" value="2850" /> 2850 (2630 MHz)</label>
+            </div>
+            <div class="field-row-3">
+              <div class="field"><label for="cfg-feeder">Feeder Loss (dB)</label><input id="cfg-feeder" type="number" step="0.5" /></div>
+              <div class="field"><label for="cfg-noise">Noise Floor (dBm)</label><input id="cfg-noise" type="number" step="1" /></div>
+              <div class="field"><label for="cfg-veh-loss">Vehicle Loss (dB)</label><input id="cfg-veh-loss" type="number" step="0.5" /></div>
+            </div>
+
+            <div class="cfg-section-title">Ray Tracing (Sionna RT)</div>
+            <div class="field-row-3">
+              <div class="field"><label for="cfg-samples">Samples / TX</label><input id="cfg-samples" type="number" step="100000" min="10000" /></div>
+              <div class="field"><label for="cfg-max-depth">Max Depth</label><input id="cfg-max-depth" type="number" min="1" max="10" step="1" /></div>
+              <div class="field"><label for="cfg-seed">Seed</label><input id="cfg-seed" type="number" step="1" /></div>
+            </div>
+            <div class="earfcn-checks">
+              <label class="checkbox-row"><input id="cfg-los" type="checkbox" /> LOS</label>
+              <label class="checkbox-row"><input id="cfg-spec" type="checkbox" /> Specular</label>
+              <label class="checkbox-row"><input id="cfg-diff" type="checkbox" /> Diffuse</label>
+              <label class="checkbox-row"><input id="cfg-diffr" type="checkbox" /> Diffraction</label>
+              <label class="checkbox-row"><input id="cfg-edge-diffr" type="checkbox" /> Edge Diffr.</label>
+              <label class="checkbox-row"><input id="cfg-refr" type="checkbox" /> Refraction</label>
+            </div>
+
+            <div class="cfg-section-title">Mentor Calibration Bounds &amp; Validation</div>
+            <div class="field-row-4">
+              <div class="field"><label for="cfg-bnd-h">Height (±m)</label><input id="cfg-bnd-h" type="number" step="0.5" /></div>
+              <div class="field"><label for="cfg-bnd-az">Azimuth (±°)</label><input id="cfg-bnd-az" type="number" step="1" /></div>
+              <div class="field"><label for="cfg-bnd-pw">Power (±dBm)</label><input id="cfg-bnd-pw" type="number" step="0.5" /></div>
+              <div class="field"><label for="cfg-bnd-et">E-Tilt (±°)</label><input id="cfg-bnd-et" type="number" step="0.5" /></div>
+            </div>
+            <div class="field-row-3">
+              <div class="field"><label for="cfg-min-meas">Min Meas RSRP</label><input id="cfg-min-meas" type="number" step="1" /></div>
+              <div class="field"><label for="cfg-min-sim">Min Sim RSRP</label><input id="cfg-min-sim" type="number" step="1" /></div>
+              <label class="checkbox-row" style="align-self:end;margin-bottom:8px"><input id="cfg-excl-indoor" type="checkbox" /> Exclude Indoor GNSS</label>
+            </div>
+          </div>
+
+          <div id="cfg-yaml-wrap" class="hidden">
+            <textarea id="cfg-yaml-text" class="yaml-editor" spellcheck="false"></textarea>
+          </div>
+
+          <div class="cli-row" style="margin-top:8px;">
+            <input id="cfg-save-name" type="text" placeholder="Save config as (e.g. exp_brick.yaml)" value="custom_exp.yaml" />
+            <button id="btn-cfg-save" type="button" class="secondary">Save YAML</button>
+          </div>
+        </div>
+
+        <!-- RIGHT: PIPELINE LAUNCHER & RUN MANAGER -->
+        <div class="studio-col">
+          <div class="field">
+            <label for="pipe-run-name">Target Run Name (use "default" for root outputs/, or enter a new name)</label>
+            <input id="pipe-run-name" type="text" value="exp_gui_run" />
+          </div>
+
+          <div class="cfg-section-title">Pipeline Stages to Execute</div>
+          <div class="stage-grid">
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="prepare" /> 1. Prepare Data</label>
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="build_scene" /> 2. Build 3D Scene</label>
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="simulate" checked /> 3. Simulate (GPU)</label>
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="validate" checked /> 4. Validate &amp; Plots</label>
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="calibrate" /> 5. Calibrate</label>
+            <label class="checkbox-row"><input type="checkbox" class="pipe-stage-chk" value="test" /> 6. Run Pytest</label>
+          </div>
+
+          <div class="preset-btn-row">
+            <button id="btn-preset-simval" type="button" class="mini-btn">Sim + Validate</button>
+            <button id="btn-preset-simcal" type="button" class="mini-btn">Sim + Val + Cal</button>
+            <button id="btn-preset-rebuild" type="button" class="mini-btn">Scene + Sim + Val</button>
+            <button id="btn-preset-full" type="button" class="mini-btn">Full Pipeline</button>
+          </div>
+
+          <div class="btn-row" style="margin-top:10px;">
+            <button id="btn-pipe-run" class="primary" type="button">Run Pipeline</button>
+            <button id="btn-pipe-cancel" class="danger" type="button" disabled>Cancel</button>
+            <button id="btn-pipe-load" class="accent-btn hidden" type="button">Load Run in 3D</button>
+          </div>
+
+          <div id="pipe-job-status" class="job-status hidden">
+            <div id="pipe-job-stage" class="job-stage"></div>
+            <pre id="pipe-job-log" class="job-log"></pre>
+          </div>
+
+          <div class="cfg-section-title" style="margin-top:12px;">Saved Runs</div>
+          <div class="runs-table-wrap">
+            <table class="mini">
+              <thead>
+                <tr><th>Run Name</th><th>Area</th><th>T1 MAE (B → C)</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="runs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RUN RESULTS & VALIDATION DASHBOARD MODAL -->
+  <div id="results-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2>Run Results, RSRP Error &amp; SINR Analytics</h2>
+          <div class="modal-sub" id="results-modal-sub">Compare all saved runs, inspect Tier-1/Tier-2 RSRP errors, Coverage/SINR KPIs, and validation plots.</div>
+        </div>
+        <div class="results-header-actions">
+          <select id="res-run-select" style="width:auto;max-width:190px"></select>
+          <div class="tab-pills">
+            <button id="res-src-cal" type="button" class="tab-btn active">Simulated (Calibrated)</button>
+            <button id="res-src-base" type="button" class="tab-btn">Simulated (Baseline)</button>
+          </div>
+          <button id="btn-res-load-run" type="button" class="accent-btn">Load Run in 3D</button>
+          <button id="btn-results-close" type="button">Close ×</button>
+        </div>
+      </div>
+
+      <div class="results-tabs">
+        <button id="res-tab-leaderboard" type="button" class="tab-btn active">All Runs Comparison</button>
+        <button id="res-tab-error" type="button" class="tab-btn">RSRP Error &amp; Validation</button>
+        <button id="res-tab-kpis" type="button" class="tab-btn">Coverage &amp; SINR KPIs</button>
+        <button id="res-tab-plots" type="button" class="tab-btn">Validation Plots</button>
+      </div>
+
+      <div class="results-body">
+        <!-- TAB 1: ALL RUNS LEADERBOARD -->
+        <div id="res-panel-leaderboard">
+          <div class="results-scroll-table">
+            <table class="mini results-table">
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Area</th>
+                  <th>Config (Rays / Depth / Mat)</th>
+                  <th>Base MAE</th>
+                  <th>Cal MAE (Δ)</th>
+                  <th>RMSE</th>
+                  <th>Bias</th>
+                  <th>R</th>
+                  <th>≤6 dB</th>
+                  <th>RSRP Med</th>
+                  <th>SINR Mean</th>
+                  <th>SINR ≥10dB</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="res-leaderboard-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: RSRP ERROR & VALIDATION -->
+        <div id="res-panel-error" class="hidden">
+          <div class="cfg-section-title">Tier-1 Per-Cell Scanner RSRP Error</div>
+          <div class="results-kpis" id="res-err-kpis"></div>
+
+          <div class="results-two-col">
+            <div>
+              <div class="cfg-section-title">Tier-1 Per-EARFCN Breakdown</div>
+              <table class="mini results-table">
+                <thead>
+                  <tr><th>EARFCN</th><th>Matched</th><th>Hit %</th><th>MAE</th><th>RMSE</th><th>Bias</th><th>R</th><th>≤6 dB</th><th>P90 |Err|</th></tr>
+                </thead>
+                <tbody id="res-err-earfcn-tbody"></tbody>
+              </table>
+            </div>
+            <div>
+              <div class="cfg-section-title">Tier-2 Best-Server Validation (Scanner &amp; Phone)</div>
+              <table class="mini results-table">
+                <thead>
+                  <tr><th>Dataset</th><th>Valid Pts</th><th>MAE</th><th>RMSE</th><th>Bias</th><th>R</th><th>≤6 dB</th></tr>
+                </thead>
+                <tbody id="res-err-tier2-tbody"></tbody>
+              </table>
+
+              <div id="res-cal-split-wrap" class="hidden" style="margin-top:10px;">
+                <div class="cfg-section-title" id="res-cal-split-title">Calibration 70/30 Spatial Train vs Holdout</div>
+                <table class="mini results-table">
+                  <thead>
+                    <tr><th>Split</th><th>Raw MAE</th><th>Cal MAE</th><th>Δ MAE</th><th>Cal Bias</th><th>Cal R</th><th>≤6 dB</th></tr>
+                  </thead>
+                  <tbody id="res-cal-split-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: COVERAGE & SINR KPIs -->
+        <div id="res-panel-kpis" class="hidden">
+          <div class="cfg-section-title">Outdoor Evaluation Grid RSRP &amp; SINR (Baseline vs Calibrated)</div>
+          <div class="results-kpis" id="res-cov-kpis"></div>
+
+          <div class="cfg-section-title" style="margin-top:10px;">Per-EARFCN Outdoor RSRP &amp; SINR KPIs</div>
+          <table class="mini results-table">
+            <thead>
+              <tr><th>EARFCN</th><th>Hit %</th><th>RSRP Mean</th><th>RSRP Med</th><th>RSRP P10 / P90</th><th>≥ -95 dBm</th><th>SINR Mean</th><th>SINR Med</th><th>SINR ≥ 10 dB</th><th>SINR &lt; 0 dB</th></tr>
+            </thead>
+            <tbody id="res-cov-earfcn-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- TAB 4: VALIDATION PLOTS -->
+        <div id="res-panel-plots" class="hidden">
+          <div class="plot-toolbar">
+            <div class="plot-pills" id="res-plot-pills"></div>
+            <a id="res-plot-open" href="#" target="_blank" rel="noopener" class="mini-btn accent-btn">Open PNG ↗</a>
+          </div>
+          <div class="plot-stage">
+            <img id="res-plot-img" alt="Run validation plot" />
+            <div id="res-plot-empty" class="hidden" style="color:var(--muted);padding:32px;text-align:center;">
+              No validation plots generated for this run/model yet. Run Stage 4 (Validate &amp; Plots) in Pipeline &amp; Config.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

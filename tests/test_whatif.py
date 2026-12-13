@@ -118,7 +118,7 @@ def test_mentor_bounds_enforcement(engine: WhatIfEngine) -> None:
 
 
 def test_selective_gpu_retrace_single_sector(engine: WhatIfEngine) -> None:
-    """Geometry edit on one sector must selectively re-trace only that sector's cells quickly."""
+    """Azimuth edit on one sector must selectively re-trace only that sector's cells quickly."""
     sub_416 = engine.base_manifest[engine.base_manifest["enb_id"] == 416]
     target_az = float(sub_416["azimuth_deg"].iloc[0])
     n_sector_cells = int(
@@ -128,13 +128,12 @@ def test_selective_gpu_retrace_single_sector(engine: WhatIfEngine) -> None:
     t0 = time.perf_counter()
     res = engine.evaluate(
         {
-            "name": "enb416_sec1_tilt_az",
+            "name": "enb416_sec1_az",
             "edits": [
                 {
                     "scope": "sector",
                     "enb_id": 416,
                     "azimuth_deg": target_az,
-                    "delta_electrical_tilt_deg": 2.0,
                     "delta_azimuth_deg": 10.0,
                 }
             ],
@@ -150,3 +149,45 @@ def test_selective_gpu_retrace_single_sector(engine: WhatIfEngine) -> None:
     assert np.nanmax(np.abs(res["_grids"]["delta_rsrp"][m])) > 0.1
     assert np.nanmax(np.abs(res["_grids"]["delta_sinr"][m])) > 0.1
     assert len(res["neighbor_impact"]) >= 5
+
+
+def test_whatif_sector_azimuth_and_cell_tilt_rules(engine: WhatIfEngine) -> None:
+    """Sector allows azimuth only (rejects tilt); Cell allows tilt only (rejects azimuth)."""
+    sub_416 = engine.base_manifest[engine.base_manifest["enb_id"] == 416]
+    target_az = float(sub_416["azimuth_deg"].iloc[0])
+    target_cid = int(sub_416["cell_id"].iloc[0])
+
+    # Cell scope allows electrical tilt on 1 cell
+    res_cell = engine.evaluate(
+        {
+            "name": "cell_tilt_ok",
+            "edits": [{"scope": "cell", "cell_id": target_cid, "delta_electrical_tilt_deg": 2.0}],
+        }
+    )
+    assert res_cell["execution"]["mode"] == "selective_gpu_retrace"
+    assert res_cell["execution"]["retrace_cells_count"] == 1
+
+    # Sector scope rejects tilt
+    with pytest.raises(ValueError, match="Tilt changes are not allowed"):
+        engine.evaluate(
+            {
+                "name": "sector_tilt_bad",
+                "edits": [
+                    {
+                        "scope": "sector",
+                        "enb_id": 416,
+                        "azimuth_deg": target_az,
+                        "delta_electrical_tilt_deg": 2.0,
+                    }
+                ],
+            }
+        )
+
+    # Cell scope rejects azimuth
+    with pytest.raises(ValueError, match="Azimuth changes are not allowed"):
+        engine.evaluate(
+            {
+                "name": "cell_az_bad",
+                "edits": [{"scope": "cell", "cell_id": target_cid, "delta_azimuth_deg": 5.0}],
+            }
+        )

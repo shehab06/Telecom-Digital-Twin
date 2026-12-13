@@ -109,6 +109,26 @@ def apply_scenario_edits(
 
     edits = scenario.get("edits", [])
     for edit in edits:
+        scope = str(edit.get("scope", "all")).lower()
+        if scope == "sector" and any(
+            edit.get(k) is not None
+            for k in (
+                "delta_electrical_tilt_deg",
+                "electrical_tilt_deg",
+                "delta_mechanical_tilt_deg",
+                "mechanical_tilt_deg",
+            )
+        ):
+            raise ValueError(
+                "Tilt changes are not allowed on scope='sector'. Use scope='cell' for tilt changes."
+            )
+        if scope == "cell" and any(
+            edit.get(k) is not None for k in ("delta_azimuth_deg", "azimuth_deg_set")
+        ):
+            raise ValueError(
+                "Azimuth changes are not allowed on scope='cell'. Use scope='sector' for azimuth changes."
+            )
+
         m = _select_edit_mask(df, edit)
         if not np.any(m):
             continue

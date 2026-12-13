@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -14,6 +16,7 @@ import mitsuba as mi
 import numpy as np
 import pandas as pd
 import sionna.rt as rt
+from sionna.rt.scene_utils import extend_scene_with_mesh
 
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -39,7 +42,7 @@ class SimulationContext:
 
 
 def load_simulation_context(cfg: dict[str, Any] | None = None) -> SimulationContext:
-    """Load the 3D scene and measurement surface mesh once for reuse across bands."""
+    """Load the 3D scene and measurement surface mesh for ray tracing."""
     cfg = cfg or load_config()
     paths = cfg["paths"]
     dom = cfg["domain"]
@@ -66,16 +69,33 @@ def load_simulation_context(cfg: dict[str, Any] | None = None) -> SimulationCont
     )
 
 
-def auto_batch_size_for_grid(grid_shape: tuple[int, int]) -> int | None:
-    """Scale TX batch size conservatively for 4 GB VRAM as measurement grid grows."""
+def auto_batch_size_for_grid(
+    grid_shape: tuple[int, int],
+    samples_per_tx: int = 2_000_000,
+    max_rays_per_launch: int = 200_000_000,
+) -> int:
+    """Scale single-launch TX chunk size for 4 GB VRAM while avoiding multi-call diffraction corruption."""
+    env_override = os.environ.get("VDT_BATCH_SIZE", "").strip()
+    if env_override:
+        try:
+            parsed = int(env_override)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+
     cells = int(grid_shape[0]) * int(grid_shape[1])
     if cells <= 50_000:
-        return None
-    if cells <= 100_000:
-        return 32
-    if cells <= 200_000:
-        return 16
-    return 8
+        grid_cap = 65
+    elif cells <= 100_000:
+        grid_cap = 32
+    elif cells <= 200_000:
+        grid_cap = 16
+    else:
+        grid_cap = 8
+
+    ray_cap = max(1, int(max_rays_per_launch // max(1, int(samples_per_tx))))
+    return max(1, min(grid_cap, ray_cap))
 
 
 def trace_cells_for_earfcn(
@@ -84,6 +104,7 @@ def trace_cells_for_earfcn(
     earfcn: int,
     rt_overrides: dict[str, Any] | None = None,
     batch_size: int | None = None,
+    verbose: bool = False,
 ) -> np.ndarray:
     """Ray-trace a set of cells at one EARFCN and return (N, ny, nx) linear path gains."""
     ny, nx = ctx.grid_shape
@@ -95,48 +116,183 @@ def trace_cells_for_earfcn(
     if rt_overrides:
         rt_cfg.update(rt_overrides)
 
-    step = int(batch_size) if batch_size and batch_size > 0 else len(cells_df)
+    samples_per_tx = int(rt_cfg["samples_per_tx"])
+    step = (
+        int(batch_size)
+        if batch_size and batch_size > 0
+        else auto_batch_size_for_grid(ctx.grid_shape, samples_per_tx)
+    )
     chunks: list[np.ndarray] = []
 
     configure_scene_rf(ctx.scene, freq_hz, ctx.cfg["rf"], scene_cfg=ctx.cfg.get("scene"))
+    # Build extended Mitsuba scene once per EARFCN after RF frequency configuration
+    earfcn_mod_scene = extend_scene_with_mesh(ctx.scene.mi_scene, ctx.meas_surface)
+    n_total = len(cells_df)
+    n_batches = (n_total + step - 1) // step
 
-    for start in range(0, len(cells_df), step):
-        batch_df = cells_df.iloc[start : start + step]
-        for tx_name in list(ctx.scene.transmitters.keys()):
-            ctx.scene.remove(tx_name)
+    try:
+        for batch_idx, start in enumerate(range(0, n_total, step), start=1):
+            batch_df = cells_df.iloc[start : start + step]
+            for tx_name in list(ctx.scene.transmitters.keys()):
+                ctx.scene.remove(tx_name)
 
-        for i, (_, r) in enumerate(batch_df.iterrows()):
-            tx = rt.Transmitter(
-                name=f"tx_{start + i}_cid_{int(r['cell_id'])}",
-                position=[float(r["local_x"]), float(r["local_y"]), float(r["tx_z_m"])],
-                orientation=sector_orientation_rad(
-                    float(r["azimuth_deg"]),
-                    float(r["total_tilt_deg"]),
-                ),
-                power_dbm=float(r["rs_power_dbm"]),
-                display_radius=6.0,
+            for i, (_, r) in enumerate(batch_df.iterrows()):
+                tx = rt.Transmitter(
+                    name=f"tx_{start + i}_cid_{int(r['cell_id'])}",
+                    position=[float(r["local_x"]), float(r["local_y"]), float(r["tx_z_m"])],
+                    orientation=sector_orientation_rad(
+                        float(r["azimuth_deg"]),
+                        float(r["total_tilt_deg"]),
+                    ),
+                    power_dbm=float(r["rs_power_dbm"]),
+                    display_radius=6.0,
+                )
+                ctx.scene.add(tx)
+
+            rm = ctx.solver(
+                scene=ctx.scene,
+                measurement_surface=ctx.meas_surface,
+                modified_scene=earfcn_mod_scene,
+                check_cells_area=True,
+                samples_per_tx=samples_per_tx,
+                max_depth=int(rt_cfg["max_depth"]),
+                los=bool(rt_cfg["los"]),
+                specular_reflection=bool(rt_cfg["specular_reflection"]),
+                diffuse_reflection=bool(rt_cfg["diffuse_reflection"]),
+                refraction=bool(rt_cfg["refraction"]),
+                diffraction=bool(rt_cfg["diffraction"]),
+                edge_diffraction=bool(rt_cfg["edge_diffraction"]),
+                seed=int(rt_cfg["seed"]),
             )
-            ctx.scene.add(tx)
-
-        rm = ctx.solver(
-            scene=ctx.scene,
-            measurement_surface=ctx.meas_surface,
-            check_cells_area=True,
-            samples_per_tx=int(rt_cfg["samples_per_tx"]),
-            max_depth=int(rt_cfg["max_depth"]),
-            los=bool(rt_cfg["los"]),
-            specular_reflection=bool(rt_cfg["specular_reflection"]),
-            diffuse_reflection=bool(rt_cfg["diffuse_reflection"]),
-            refraction=bool(rt_cfg["refraction"]),
-            diffraction=bool(rt_cfg["diffraction"]),
-            edge_diffraction=bool(rt_cfg["edge_diffraction"]),
-            seed=int(rt_cfg["seed"]),
-        )
-        pg_faces = rm.path_gain.numpy()
-        pg_grid = pg_faces.reshape(len(batch_df), ny, nx, 2).mean(axis=-1).astype(np.float32)
-        chunks.append(pg_grid)
+            pg_faces = rm.path_gain.numpy()
+            pg_grid = pg_faces.reshape(len(batch_df), ny, nx, 2).mean(axis=-1).astype(np.float32)
+            chunks.append(pg_grid)
+            del rm
+            if verbose and n_batches > 1:
+                print(
+                    f"    EARFCN {earfcn} batch {batch_idx}/{n_batches} ({start + len(batch_df)}/{n_total} cells)...",
+                    flush=True,
+                )
+    finally:
+        del earfcn_mod_scene
 
     return np.concatenate(chunks, axis=0)
+
+
+def _run_earfcn_worker_in_process(
+    cfg: dict[str, Any],
+    cells_path: Path,
+    earfcn: int,
+    out_npy: Path,
+    batch_size: int | None,
+    rt_overrides: dict[str, Any] | None,
+) -> None:
+    """Trace all cells of a single EARFCN inside a clean process and save to out_npy."""
+    cells_df = pd.read_parquet(cells_path)
+    ctx = load_simulation_context(cfg)
+    try:
+        pg_stack = trace_cells_for_earfcn(
+            ctx,
+            cells_df,
+            int(earfcn),
+            rt_overrides=rt_overrides,
+            batch_size=batch_size,
+            verbose=True,
+        )
+    finally:
+        del ctx
+    out_npy.parent.mkdir(parents=True, exist_ok=True)
+    np.save(out_npy, pg_stack.astype(np.float32))
+
+
+def _trace_earfcn_in_subprocess(
+    cfg: dict[str, Any],
+    sub_df: pd.DataFrame,
+    earfcn: int,
+    pg_path: Path,
+    batch_size: int,
+    rt_overrides: dict[str, Any] | None,
+) -> np.ndarray:
+    """Trace an EARFCN using isolated single-solver-call subprocesses (safe under diffraction=True)."""
+    child_env = os.environ.copy()
+    child_env["PYTHONUNBUFFERED"] = "1"
+    child_env["PYTHONIOENCODING"] = "utf-8"
+    if cfg.get("run_name"):
+        child_env["VDT_RUN_NAME"] = str(cfg["run_name"])
+    if not child_env.get("VDT_CONFIG"):
+        snap_path = cfg["paths"].get("run_dir", pg_path.parent) / "config_snapshot.yaml"
+        if Path(snap_path).exists():
+            child_env["VDT_CONFIG"] = str(snap_path)
+
+    chunk_counter = [0]
+
+    def _run_chunk_subprocess(chunk_df: pd.DataFrame) -> np.ndarray:
+        chunk_counter[0] += 1
+        tag = f"w{chunk_counter[0]}_{len(chunk_df)}"
+        tmp_cells = pg_path.parent / f"_worker_cells_{earfcn}_{tag}.parquet"
+        tmp_out = pg_path.parent / f"_worker_pg_{earfcn}_{tag}.npy"
+        chunk_df.to_parquet(tmp_cells, index=False)
+
+        cmd = [
+            sys.executable,
+            "-u",
+            str(Path(__file__).resolve()),
+            "--worker-earfcn",
+            str(earfcn),
+            "--worker-cells",
+            str(tmp_cells),
+            "--worker-out",
+            str(tmp_out),
+            "--batch-size",
+            str(len(chunk_df)),
+        ]
+        if rt_overrides:
+            cmd.extend(["--rt-overrides", json.dumps(rt_overrides)])
+
+        try:
+            sys.stdout.flush()
+            proc = subprocess.run(cmd, env=child_env, check=False)
+            if proc.returncode == 0 and tmp_out.exists():
+                return np.load(tmp_out)
+
+            if len(chunk_df) > 1:
+                mid = len(chunk_df) // 2
+                print(
+                    f"  [Warn] EARFCN {earfcn} single-call chunk ({len(chunk_df)} cells) exited with "
+                    f"{proc.returncode}; splitting into 2 isolated single-call workers ({mid} + {len(chunk_df) - mid})...",
+                    flush=True,
+                )
+                left = _run_chunk_subprocess(chunk_df.iloc[:mid].reset_index(drop=True))
+                right = _run_chunk_subprocess(chunk_df.iloc[mid:].reset_index(drop=True))
+                return np.concatenate([left, right], axis=0)
+
+            print(
+                f"  [Warn] EARFCN {earfcn} 1-cell GPU worker exited with {proc.returncode}; retrying once...",
+                flush=True,
+            )
+            proc = subprocess.run(cmd, env=child_env, check=False)
+            if proc.returncode != 0 or not tmp_out.exists():
+                raise RuntimeError(f"EARFCN {earfcn} GPU worker failed with exit code {proc.returncode}.")
+            return np.load(tmp_out)
+        finally:
+            tmp_cells.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
+
+    step = max(1, int(batch_size))
+    chunks: list[np.ndarray] = []
+    n_total = len(sub_df)
+    n_chunks = (n_total + step - 1) // step
+    for idx, start in enumerate(range(0, n_total, step), start=1):
+        part = sub_df.iloc[start : start + step].reset_index(drop=True)
+        print(
+            f"    EARFCN {earfcn} worker {idx}/{n_chunks} ({start + len(part)}/{n_total} cells, 1 launch)...",
+            flush=True,
+        )
+        chunks.append(_run_chunk_subprocess(part))
+
+    pg_stack = np.concatenate(chunks, axis=0).astype(np.float32)
+    np.save(pg_path, pg_stack)
+    return pg_stack
 
 
 def run_simulation(
@@ -146,6 +302,7 @@ def run_simulation(
     save_dir: Path | None = None,
     batch_size: int | None = None,
     cells_df_override: pd.DataFrame | None = None,
+    isolate_earfcns: bool = True,
 ) -> dict[str, Any]:
     """Run multi-band Sionna RT over configured Operator A EARFCNs and persist per-cell path gains."""
     cfg = cfg or load_config()
@@ -167,20 +324,26 @@ def run_simulation(
     if rt_overrides:
         rt_effective.update(rt_overrides)
 
-    print("=" * 75)
-    print("PHASE 4 / MULTI-BAND SIONNA RT SIMULATION")
-    print(f"EARFCNs: {target_earfcns} | samples_per_tx={rt_effective['samples_per_tx']:,} | "
-          f"max_depth={rt_effective['max_depth']} | diffuse={rt_effective['diffuse_reflection']} | "
-          f"diffraction={rt_effective['diffraction']}")
-    print("=" * 75)
-
-    ctx = load_simulation_context(cfg)
-    if outdoor_mask.shape != ctx.grid_shape:
+    dom = cfg["domain"]
+    n_cells = int(round((2.0 * float(dom["eval_half_m"])) / float(dom["cell_size_m"])))
+    if outdoor_mask.shape != (n_cells, n_cells):
         raise ValueError(
-            f"outdoor_mask shape {outdoor_mask.shape} != scene grid shape {ctx.grid_shape}. "
+            f"outdoor_mask shape {outdoor_mask.shape} != configured grid {(n_cells, n_cells)}. "
             "Run -Prepare -BuildScene after changing area size."
         )
-    eff_batch = batch_size if batch_size is not None else auto_batch_size_for_grid(ctx.grid_shape)
+    eff_batch = (
+        batch_size
+        if batch_size is not None
+        else auto_batch_size_for_grid((n_cells, n_cells), int(rt_effective["samples_per_tx"]))
+    )
+
+    print("=" * 75, flush=True)
+    print("PHASE 4 / MULTI-BAND SIONNA RT SIMULATION", flush=True)
+    print(f"EARFCNs: {target_earfcns} | samples_per_tx={rt_effective['samples_per_tx']:,} | "
+          f"max_depth={rt_effective['max_depth']} | diffuse={rt_effective['diffuse_reflection']} | "
+          f"diffraction={rt_effective['diffraction']} | batch_size={eff_batch}", flush=True)
+    print("=" * 75, flush=True)
+
     manifest_frames: list[pd.DataFrame] = []
     earfcn_summaries: list[dict[str, Any]] = []
     t_all = time.perf_counter()
@@ -189,21 +352,35 @@ def run_simulation(
         band_name, band_label, freq_hz = earfcn_to_band_info(earfcn)
         sub_df = cells_df[cells_df["channel_number"] == earfcn].reset_index(drop=True)
         if len(sub_df) == 0:
-            print(f"  [Skip] EARFCN {earfcn}: 0 cells")
+            print(f"  [Skip] EARFCN {earfcn}: 0 cells", flush=True)
             continue
 
-        t0 = time.perf_counter()
-        pg_stack = trace_cells_for_earfcn(
-            ctx,
-            sub_df,
-            earfcn,
-            rt_overrides=rt_overrides,
-            batch_size=eff_batch,
-        )
-        elapsed = time.perf_counter() - t0
-
         pg_path = out_dir / f"path_gain_earfcn_{earfcn}.npy"
-        np.save(pg_path, pg_stack)
+        t0 = time.perf_counter()
+        if isolate_earfcns and (len(target_earfcns) > 1 or len(sub_df) > eff_batch):
+            pg_stack = _trace_earfcn_in_subprocess(
+                cfg,
+                sub_df,
+                earfcn,
+                pg_path,
+                batch_size=eff_batch,
+                rt_overrides=rt_overrides,
+            )
+        else:
+            ctx = load_simulation_context(cfg)
+            try:
+                pg_stack = trace_cells_for_earfcn(
+                    ctx,
+                    sub_df,
+                    earfcn,
+                    rt_overrides=rt_overrides,
+                    batch_size=eff_batch,
+                    verbose=True,
+                )
+            finally:
+                del ctx
+            np.save(pg_path, pg_stack)
+        elapsed = time.perf_counter() - t0
 
         rsrp_cells = path_gain_to_rsrp_dbm(
             pg_stack,
@@ -262,7 +439,8 @@ def run_simulation(
             f"  EARFCN {earfcn} ({band_name} {freq_hz/1e6:.1f} MHz, {len(sub_df)} cells): "
             f"{elapsed:.2f}s | shape={pg_stack.shape} | outdoor_hit={hit_pct:.2f}% | "
             f"outdoor RSRP med={info['outdoor_best_rsrp_dbm']['median']:.1f} dBm, "
-            f"mean={info['outdoor_best_rsrp_dbm']['mean']:.1f} dBm"
+            f"mean={info['outdoor_best_rsrp_dbm']['mean']:.1f} dBm",
+            flush=True,
         )
 
     total_time = time.perf_counter() - t_all
@@ -290,7 +468,7 @@ def run_simulation(
     with summary_path.open("w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
-    print(f"Finished {len(manifest_df)} cells in {total_time:.2f}s -> {out_dir}")
+    print(f"Finished {len(manifest_df)} cells in {total_time:.2f}s -> {out_dir}", flush=True)
     return summary
 
 
@@ -300,15 +478,31 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--diffuse", action="store_true", help="Enable diffuse reflection.")
     parser.add_argument("--batch-size", type=int, default=None, help="Optional TX batch size per solver call.")
     parser.add_argument("--out-dir", type=Path, default=None, help="Optional output directory override.")
+    parser.add_argument("--worker-earfcn", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-cells", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-out", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--rt-overrides", type=str, default=None, help=argparse.SUPPRESS)
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = _parse_args()
-    overrides = {"diffuse_reflection": True} if args.diffuse else None
-    run_simulation(
-        earfcns=args.earfcns,
-        rt_overrides=overrides,
-        save_dir=args.out_dir,
-        batch_size=args.batch_size,
-    )
+    if args.worker_earfcn is not None:
+        assert args.worker_cells is not None and args.worker_out is not None
+        worker_overrides = json.loads(args.rt_overrides) if args.rt_overrides else None
+        _run_earfcn_worker_in_process(
+            cfg=load_config(),
+            cells_path=args.worker_cells,
+            earfcn=args.worker_earfcn,
+            out_npy=args.worker_out,
+            batch_size=args.batch_size,
+            rt_overrides=worker_overrides,
+        )
+    else:
+        overrides = {"diffuse_reflection": True} if args.diffuse else None
+        run_simulation(
+            earfcns=args.earfcns,
+            rt_overrides=overrides,
+            save_dir=args.out_dir,
+            batch_size=args.batch_size,
+        )

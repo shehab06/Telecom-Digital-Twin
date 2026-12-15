@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "graphify-code": {
+      "type": "stdio",
+      "command": "/home/ahmad/miniforge3/envs/colab/bin/python",
+      "args": [
+        "-m",
+        "graphify.serve",
+        "/home/ahmad/Projects/Gp/code/Telecom-Digital-Twin/graphify-out/graph.json"
+      ]
+    },
+    "graphify-papers": {
+      "type": "stdio",
+      "command": "/home/ahmad/miniforge3/envs/colab/bin/python",
+      "args": [
+        "-m",
+        "graphify.serve",
+        "/home/ahmad/Projects/Gp/Papers/graphify-out/graph.json"
+      ]
+    }
+  }
+}

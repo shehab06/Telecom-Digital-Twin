@@ -10,13 +10,14 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import mitsuba as mi
 import numpy as np
 import pandas as pd
-import sionna.rt as rt
-from sionna.rt.scene_utils import extend_scene_with_mesh
+
+if TYPE_CHECKING:
+    import mitsuba as mi
+    import sionna.rt as rt
 
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -43,6 +44,9 @@ class SimulationContext:
 
 def load_simulation_context(cfg: dict[str, Any] | None = None) -> SimulationContext:
     """Load the 3D scene and measurement surface mesh for ray tracing."""
+    import mitsuba as mi
+    import sionna.rt as rt
+
     cfg = cfg or load_config()
     paths = cfg["paths"]
     dom = cfg["domain"]
@@ -75,9 +79,11 @@ def auto_batch_size_for_grid(
     max_rays_per_launch: int = 200_000_000,
     refraction: bool = False,
     max_depth: int = 5,
+    *,
+    ignore_env: bool = False,
 ) -> int:
     """Scale single-launch TX chunk size for 4 GB VRAM while avoiding multi-call diffraction/refraction crashes."""
-    env_override = os.environ.get("VDT_BATCH_SIZE", "").strip()
+    env_override = "" if ignore_env else os.environ.get("VDT_BATCH_SIZE", "").strip()
     if env_override:
         try:
             parsed = int(env_override)
@@ -114,6 +120,9 @@ def trace_cells_for_earfcn(
     verbose: bool = False,
 ) -> np.ndarray:
     """Ray-trace a set of cells at one EARFCN and return (N, ny, nx) linear path gains."""
+    import sionna.rt as rt
+    from sionna.rt.scene_utils import extend_scene_with_mesh
+
     ny, nx = ctx.grid_shape
     if len(cells_df) == 0:
         return np.zeros((0, ny, nx), dtype=np.float32)
@@ -217,6 +226,45 @@ def _run_earfcn_worker_in_process(
     np.save(out_npy, pg_stack.astype(np.float32))
 
 
+def build_worker_env(
+    cfg: dict[str, Any],
+    pg_path: Path,
+    *,
+    explicit_config_path: Path | None = None,
+    experiment_mode: bool = False,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a clean subprocess worker environment without leaking stale VDT_* variables."""
+    child_env = dict(base_env) if base_env is not None else os.environ.copy()
+    child_env["PYTHONUNBUFFERED"] = "1"
+    child_env["PYTHONIOENCODING"] = "utf-8"
+
+    paths = cfg.get("paths") or {}
+    if explicit_config_path is not None:
+        snap_path = Path(explicit_config_path).resolve()
+    elif paths.get("config_snapshot_yaml") is not None:
+        snap_path = Path(paths["config_snapshot_yaml"]).resolve()
+    else:
+        snap_base = Path(paths.get("outputs_dir", pg_path.parent))
+        snap_path = (snap_base / "config_snapshot.yaml").resolve()
+
+    if cfg.get("run_name"):
+        child_env["VDT_RUN_NAME"] = str(cfg["run_name"])
+    else:
+        child_env.pop("VDT_RUN_NAME", None)
+
+    if experiment_mode or explicit_config_path is not None:
+        if not snap_path.is_file():
+            raise FileNotFoundError(f"Missing experiment snapshot: {snap_path}")
+        child_env["VDT_CONFIG"] = str(snap_path)
+        child_env.pop("VDT_BATCH_SIZE", None)
+    else:
+        if not child_env.get("VDT_CONFIG") and snap_path.exists():
+            child_env["VDT_CONFIG"] = str(snap_path)
+
+    return child_env
+
+
 def _trace_earfcn_in_subprocess(
     cfg: dict[str, Any],
     sub_df: pd.DataFrame,
@@ -225,17 +273,23 @@ def _trace_earfcn_in_subprocess(
     batch_size: int,
     rt_overrides: dict[str, Any] | None,
     adaptive_cap: list[int] | None = None,
+    *,
+    explicit_config_path: Path | None = None,
+    experiment_mode: bool = False,
+    retry_counter: list[int] | None = None,
 ) -> np.ndarray:
     """Trace an EARFCN using isolated single-solver-call subprocesses (safe under diffraction=True)."""
-    child_env = os.environ.copy()
-    child_env["PYTHONUNBUFFERED"] = "1"
-    child_env["PYTHONIOENCODING"] = "utf-8"
-    if cfg.get("run_name"):
-        child_env["VDT_RUN_NAME"] = str(cfg["run_name"])
-    if not child_env.get("VDT_CONFIG"):
-        snap_path = cfg["paths"].get("run_dir", pg_path.parent) / "config_snapshot.yaml"
-        if Path(snap_path).exists():
-            child_env["VDT_CONFIG"] = str(snap_path)
+    child_env = build_worker_env(
+        cfg,
+        pg_path,
+        explicit_config_path=explicit_config_path,
+        experiment_mode=experiment_mode,
+    )
+    worker_config_path: Path | None = None
+    if explicit_config_path is not None:
+        worker_config_path = Path(explicit_config_path).resolve()
+    elif experiment_mode and child_env.get("VDT_CONFIG"):
+        worker_config_path = Path(child_env["VDT_CONFIG"]).resolve()
 
     cap = adaptive_cap if adaptive_cap is not None else [max(1, int(batch_size))]
     chunk_counter = [0]
@@ -268,6 +322,12 @@ def _trace_earfcn_in_subprocess(
             "--batch-size",
             str(len(chunk_df)),
         ]
+        if worker_config_path is not None:
+            cmd.extend(["--worker-config", str(worker_config_path)])
+            # Snapshots omit runtime paths. A nested trial can use a different mesh.
+            assets = {key: str(Path(cfg["paths"][key]).resolve())
+                      for key in _WORKER_ASSETS if key in cfg["paths"]}
+            cmd.extend(["--worker-assets", json.dumps(assets)])
         if rt_overrides:
             cmd.extend(["--rt-overrides", json.dumps(rt_overrides)])
 
@@ -278,6 +338,8 @@ def _trace_earfcn_in_subprocess(
                 return np.load(tmp_out)
 
             if len(chunk_df) > 1:
+                if retry_counter is not None:
+                    retry_counter[0] += 1
                 mid = len(chunk_df) // 2
                 cap[0] = max(1, min(cap[0], mid))
                 print(
@@ -289,6 +351,8 @@ def _trace_earfcn_in_subprocess(
                 right = _run_chunk_subprocess(chunk_df.iloc[mid:].reset_index(drop=True))
                 return np.concatenate([left, right], axis=0)
 
+            if retry_counter is not None:
+                retry_counter[0] += 1
             print(
                 f"  [Warn] EARFCN {earfcn} 1-cell GPU worker exited with {proc.returncode}; retrying once...",
                 flush=True,
@@ -318,7 +382,17 @@ def _trace_earfcn_in_subprocess(
         cursor += len(part)
 
     pg_stack = np.concatenate(chunks, axis=0).astype(np.float32)
-    np.save(pg_path, pg_stack)
+    pg_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_pg = pg_path.parent / f".{pg_path.name}.{os.getpid()}.tmp"
+    try:
+        with tmp_pg.open("wb") as f:
+            np.save(f, pg_stack)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_pg, pg_path)
+    except Exception:
+        tmp_pg.unlink(missing_ok=True)
+        raise
     return pg_stack
 
 
@@ -330,6 +404,10 @@ def run_simulation(
     batch_size: int | None = None,
     cells_df_override: pd.DataFrame | None = None,
     isolate_earfcns: bool = True,
+    *,
+    explicit_config_path: Path | None = None,
+    experiment_mode: bool = False,
+    retry_counter: list[int] | None = None,
 ) -> dict[str, Any]:
     """Run multi-band Sionna RT over configured Operator A EARFCNs and persist per-cell path gains."""
     cfg = cfg or load_config()
@@ -366,6 +444,7 @@ def run_simulation(
             int(rt_effective["samples_per_tx"]),
             refraction=bool(rt_effective["refraction"]),
             max_depth=int(rt_effective["max_depth"]),
+            ignore_env=experiment_mode or explicit_config_path is not None,
         )
     )
 
@@ -399,6 +478,9 @@ def run_simulation(
                 batch_size=eff_batch,
                 rt_overrides=rt_overrides,
                 adaptive_cap=shared_cap,
+                explicit_config_path=explicit_config_path,
+                experiment_mode=experiment_mode,
+                retry_counter=retry_counter,
             )
         else:
             ctx = load_simulation_context(cfg)
@@ -506,6 +588,20 @@ def run_simulation(
     return summary
 
 
+_WORKER_ASSETS = ("scene_dir", "scene_xml", "meas_surface_ply", "processed_dir",
+                  "cells_parquet", "outdoor_mask_npy")
+
+
+def _load_worker_config(snapshot: Path | None, assets: str | None) -> dict[str, Any]:
+    cfg = load_config(config_path=snapshot)
+    if assets:
+        for name, path in json.loads(assets).items():
+            if name not in _WORKER_ASSETS or not Path(path).is_absolute():
+                raise ValueError(f"Invalid worker asset: {name}")
+            cfg["paths"][name] = Path(path)
+    return cfg
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run multi-band Sionna RT simulation.")
     parser.add_argument("--earfcns", nargs="+", type=int, default=None, help="Subset of EARFCNs to run.")
@@ -515,6 +611,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--worker-earfcn", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--worker-cells", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--worker-out", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-assets", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-config", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--rt-overrides", type=str, default=None, help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -525,7 +623,7 @@ if __name__ == "__main__":
         assert args.worker_cells is not None and args.worker_out is not None
         worker_overrides = json.loads(args.rt_overrides) if args.rt_overrides else None
         _run_earfcn_worker_in_process(
-            cfg=load_config(),
+            cfg=_load_worker_config(args.worker_config, args.worker_assets),
             cells_path=args.worker_cells,
             earfcn=args.worker_earfcn,
             out_npy=args.worker_out,

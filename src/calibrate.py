@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
 
-import mitsuba as mi
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    import mitsuba as mi
 
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import load_config
-from src.kpi_engine import load_simulation_cache, local_xy_to_grid_rc
+from src.kpi_engine import compute_composite_kpis, load_simulation_cache, local_xy_to_grid_rc
 from src.rf_model import path_gain_to_rsrp_dbm
 from src.simulator import _trace_earfcn_in_subprocess, load_simulation_context, run_simulation
 from src.validate import compute_error_metrics, run_validation
@@ -134,6 +138,7 @@ def _trace_and_score_stage(
                 tmp_pg,
                 batch_size=batch_size,
                 rt_overrides=rt_search,
+                explicit_config_path=cfg["paths"].get("fit_snapshot"),
             )
         finally:
             tmp_pg.unlink(missing_ok=True)
@@ -205,7 +210,175 @@ def _eval_split_per_cell(
     return out
 
 
-def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+def _atomic_write_parquet(path: Path, df: pd.DataFrame) -> Path:
+    """Atomically write a Parquet file via temp file + fsync + os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        fd, raw_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        os.close(fd)
+        tmp_path = Path(raw_name)
+        df.to_parquet(tmp_path, index=False)
+        with tmp_path.open("rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+        return target
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_csv(path: Path, df: pd.DataFrame) -> Path:
+    """Atomically write a CSV file via temp file + fsync + os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            df.to_csv(f, index=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+        return target
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> Path:
+    """Atomically write a JSON file via temp file + fsync + os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            json.dump(payload, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+        return target
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _validate_channel_earfcn_consistency(df: pd.DataFrame, label: str) -> None:
+    """Enforce channel_number == earfcn whenever both columns are present."""
+    if "channel_number" in df.columns and "earfcn" in df.columns:
+        ch = pd.to_numeric(df["channel_number"], errors="raise").to_numpy(dtype=np.int64)
+        ea = pd.to_numeric(df["earfcn"], errors="raise").to_numpy(dtype=np.int64)
+        if np.any(ch != ea):
+            raise ValueError(f"Join integrity violation in {label}: channel_number != earfcn.")
+
+
+def _lookup_roof_z(roof_z_cache: dict[Any, float], row: pd.Series) -> float:
+    """Resolve roof elevation for a TX row across supported key formats."""
+    lx = float(row["local_x"])
+    ly = float(row["local_y"])
+    if "enb_id" in row.index:
+        key_enb = (int(row["enb_id"]), lx, ly)
+        if key_enb in roof_z_cache:
+            return float(roof_z_cache[key_enb])
+    if "cell_id" in row.index:
+        key_cid = (int(row["cell_id"]), lx, ly)
+        if key_cid in roof_z_cache:
+            return float(roof_z_cache[key_cid])
+    key_xy = (lx, ly)
+    if key_xy in roof_z_cache:
+        return float(roof_z_cache[key_xy])
+    return float(row["terrain_z"])
+
+
+def _recompute_post_power_kpis(
+    cal_dir: Path,
+    cal_pg: dict[int, np.ndarray],
+    cal_manifest: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Recompute outdoor RSRP and composite KPIs after Stage C RS power shifts."""
+    paths = cfg.get("paths", {})
+    mask_path = paths.get("outdoor_mask_npy")
+    if mask_path is None or not Path(mask_path).is_file() or not cal_pg:
+        return None
+
+    outdoor_mask = np.load(mask_path)
+    sample_pg = next(iter(cal_pg.values()))
+    if sample_pg.ndim != 3 or tuple(sample_pg.shape[1:]) != tuple(outdoor_mask.shape):
+        return None
+
+    feeder_loss_db = float(cfg["rf"].get("feeder_loss_db", 0.0))
+    comp = compute_composite_kpis(cal_pg, cal_manifest, outdoor_mask, cfg["rf"])
+
+    sim_summary_path = cal_dir / "sim_summary.json"
+    if sim_summary_path.is_file():
+        try:
+            sim_summary = json.loads(sim_summary_path.read_text(encoding="utf-8"))
+        except Exception:
+            sim_summary = None
+        if isinstance(sim_summary, dict) and isinstance(sim_summary.get("earfcns"), list):
+            for entry in sim_summary["earfcns"]:
+                ch = int(entry["earfcn"])
+                if ch not in cal_pg:
+                    continue
+                sub_m = cal_manifest[cal_manifest["earfcn"] == ch].sort_values("slice_idx")
+                if len(sub_m) == 0:
+                    continue
+                pg_stack = cal_pg[ch]
+                rsrp_cells = path_gain_to_rsrp_dbm(
+                    pg_stack,
+                    sub_m["rs_power_dbm"].to_numpy(dtype=np.float64),
+                    feeder_loss_db=feeder_loss_db,
+                )
+                best_pg = pg_stack.max(axis=0)
+                best_rsrp = rsrp_cells.max(axis=0)
+                out_pg = best_pg[outdoor_mask]
+                out_rsrp = best_rsrp[outdoor_mask]
+                entry["outdoor_hit_pct"] = float(100.0 * np.mean(out_pg > 0.0))
+                entry["outdoor_best_rsrp_dbm"] = {
+                    "min": float(out_rsrp.min()),
+                    "median": float(np.median(out_rsrp)),
+                    "mean": float(out_rsrp.mean()),
+                    "max": float(out_rsrp.max()),
+                }
+            _atomic_write_json(sim_summary_path, sim_summary)
+
+    return {
+        "composite": comp["composite"]["stats"],
+        "per_earfcn": {str(ch): res["stats"] for ch, res in comp["per_earfcn"].items()},
+    }
+
+
+def run_calibration(
+    cfg: dict[str, Any] | None = None,
+    *,
+    fit_scanner_df: pd.DataFrame | None = None,
+    save_dir: Path | str | None = None,
+    suppress_validation: bool = False,
+    roof_z_override: dict[Any, float] | Callable[[pd.DataFrame], dict[Any, float]] | None = None,
+    stage_tracer: Callable[..., list[list[dict[str, Any]]]] | None = None,
+    full_simulator: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Run mentor-bounded per-sector geometry/tilt and per-cell power calibration."""
     cfg = cfg or load_config()
     paths = cfg["paths"]
@@ -226,16 +399,54 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     min_meas = float(val_cfg["min_measured_rsrp_dbm"])
     min_sim = float(val_cfg["min_simulated_rsrp_dbm"])
 
-    cal_dir = paths["calibrated_dir"]
+    cal_dir = Path(save_dir) if save_dir is not None else Path(paths["calibrated_dir"])
+    if suppress_validation != (fit_scanner_df is not None):
+        raise ValueError("fit_scanner_df and suppress_validation must be supplied together.")
+    if fit_scanner_df is not None:
+        protected = [Path(paths["calibrated_dir"]), Path(__file__).resolve().parents[1] / "outputs/calibrated"]
+        if save_dir is None or any(cal_dir.resolve().is_relative_to(p.resolve()) for p in protected):
+            raise ValueError("An isolated save_dir is required for fit-only calibration.")
+        if not {"split", "row_id"}.issubset(fit_scanner_df.columns):
+            raise ValueError("fit_scanner_df requires split and row_id.")
+        ids = fit_scanner_df["row_id"]
+        if ids.isna().any() or ids.astype(str).duplicated().any():
+            raise ValueError("fit_scanner_df requires unique non-null row_id values.")
     cal_dir.mkdir(parents=True, exist_ok=True)
     search_batch_size = max(8, min(96, int(96 * 40_000 / max(1, n_cells * n_cells))))
 
     cells_df = pd.read_parquet(paths["cells_parquet"])
-    scan_df = pd.read_parquet(paths["scanner_parquet"])
-    scan_match = scan_df[scan_df["in_2km"] & scan_df["in_sim_cells"]].copy()
-    if bool(val_cfg["exclude_indoor_gnss"]):
-        scan_match = scan_match[~scan_match["is_indoor_gnss"]].copy()
-    scan_match["is_train"] = assign_spatial_train_mask(scan_match["local_x"], scan_match["local_y"])
+    _validate_channel_earfcn_consistency(cells_df, "cells_df")
+
+    if fit_scanner_df is not None:
+        if "split" in fit_scanner_df.columns:
+            bad_splits = sorted({str(s) for s in fit_scanner_df["split"].unique()} - {"fit"})
+            if bad_splits:
+                raise ValueError(
+                    f"Anti-leakage violation: fit_scanner_df must contain only 'fit' rows, found {bad_splits}."
+                )
+        _validate_channel_earfcn_consistency(fit_scanner_df, "fit_scanner_df")
+        scan_match = fit_scanner_df.copy()
+        if "channel_number" not in scan_match.columns and "earfcn" in scan_match.columns:
+            scan_match["channel_number"] = scan_match["earfcn"]
+        if "in_2km" in scan_match.columns:
+            scan_match = scan_match[scan_match["in_2km"].astype(bool)].copy()
+        if "in_sim_cells" in scan_match.columns:
+            scan_match = scan_match[scan_match["in_sim_cells"].astype(bool)].copy()
+        if bool(val_cfg["exclude_indoor_gnss"]) and "is_indoor_gnss" in scan_match.columns:
+            scan_match = scan_match[~scan_match["is_indoor_gnss"].astype(bool)].copy()
+        scan_match["is_train"] = True
+    else:
+        scan_df = pd.read_parquet(paths["scanner_parquet"])
+        _validate_channel_earfcn_consistency(scan_df, "scanner_df")
+        scan_match = scan_df[scan_df["in_2km"] & scan_df["in_sim_cells"]].copy()
+        if bool(val_cfg["exclude_indoor_gnss"]):
+            scan_match = scan_match[~scan_match["is_indoor_gnss"]].copy()
+        scan_match["is_train"] = assign_spatial_train_mask(scan_match["local_x"], scan_match["local_y"])
+
+    if fit_scanner_df is not None:
+        from src.experiments.runs import atomic_save_config_snapshot
+        snap = atomic_save_config_snapshot(cfg, cal_dir / "config_snapshot.yaml")
+        cfg = {**cfg, "paths": {**paths, "fit_snapshot": snap}}
 
     s_row, s_col = local_xy_to_grid_rc(
         scan_match["local_x"].to_numpy(), scan_match["local_y"].to_numpy(), eval_half, cell_size, n_cells
@@ -243,15 +454,39 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     scan_match["grid_row"] = s_row
     scan_match["grid_col"] = s_col
 
-    cell_sec_map = cells_df[["cell_id", "enb_id", "azimuth_deg"]].rename(
-        columns={"enb_id": "tx_enb_id", "azimuth_deg": "tx_azimuth_deg"}
+    cell_sec_cols = ["cell_id", "enb_id", "azimuth_deg", "channel_number"]
+    if "earfcn" in cells_df.columns:
+        cell_sec_cols.append("earfcn")
+    cell_sec_map = cells_df[cell_sec_cols].rename(
+        columns={
+            "enb_id": "tx_enb_id",
+            "azimuth_deg": "tx_azimuth_deg",
+            "channel_number": "tx_channel_number",
+            "earfcn": "tx_earfcn",
+        }
     )
     scan_train = scan_match[scan_match["is_train"]].merge(cell_sec_map, on="cell_id", how="inner")
+    if len(scan_train) > 0 and "channel_number" in scan_train.columns:
+        sc_ch = pd.to_numeric(scan_train["channel_number"], errors="raise").to_numpy(dtype=np.int64)
+        tx_ch = pd.to_numeric(scan_train["tx_channel_number"], errors="raise").to_numpy(dtype=np.int64)
+        if np.any(sc_ch != tx_ch):
+            raise ValueError(
+                "Join integrity violation: scanner channel_number != cells_df channel_number for matched cell_id."
+            )
+        if "tx_earfcn" in scan_train.columns:
+            tx_ea = pd.to_numeric(scan_train["tx_earfcn"], errors="raise").to_numpy(dtype=np.int64)
+            if np.any(sc_ch != tx_ea):
+                raise ValueError(
+                    "Join integrity violation: scanner channel_number != cells_df earfcn for matched cell_id."
+                )
 
     print("=" * 75, flush=True)
     print("PHASE 5: MENTOR-BOUNDED CALIBRATION", flush=True)
     print(f"Bounds: height ±{b_height}m | azimuth ±{b_az}° | RS power ±{b_power} dBm | etilt ±{b_etilt}°", flush=True)
-    print(f"Spatial Split: {int(scan_match['is_train'].sum()):,} train / {int((~scan_match['is_train']).sum()):,} holdout matched rows", flush=True)
+    if fit_scanner_df is not None:
+        print(f"Fit-Only View: {int(len(scan_match)):,} fit rows (validation/holdout strictly excluded)", flush=True)
+    else:
+        print(f"Spatial Split: {int(scan_match['is_train'].sum()):,} train / {int((~scan_match['is_train']).sum()):,} holdout matched rows", flush=True)
     print("=" * 75, flush=True)
 
     rt_search = {
@@ -263,25 +498,30 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
     # Pre-check roof Z under each unique TX coordinate so height_m - 2m never drops below roof
-    roof_z_cache: dict[tuple[float, float], float] = {}
-    ctx = load_simulation_context(cfg)
-    try:
-        for _, r in cells_df[["local_x", "local_y", "tx_z_m", "terrain_z"]].drop_duplicates().iterrows():
-            key = (float(r["local_x"]), float(r["local_y"]))
-            if key in roof_z_cache:
-                continue
-            ray_dn = mi.Ray3f(
-                mi.Point3f(key[0], key[1], float(r["tx_z_m"]) + 200.0),
-                mi.Vector3f(0.0, 0.0, -1.0),
-            )
-            si_dn = ctx.scene.mi_scene.ray_intersect(ray_dn)
-            roof_z_cache[key] = (
-                float((float(r["tx_z_m"]) + 200.0) - float(si_dn.t[0]))
-                if bool(si_dn.is_valid()[0])
-                else float(r["terrain_z"])
-            )
-    finally:
-        del ctx
+    roof_z_cache: dict[Any, float] = {}
+    if roof_z_override is None:
+        import mitsuba as mi
+
+        ctx = load_simulation_context(cfg)
+        try:
+            for _, r in cells_df[["local_x", "local_y", "tx_z_m", "terrain_z"]].drop_duplicates().iterrows():
+                key = (float(r["local_x"]), float(r["local_y"]))
+                if key in roof_z_cache:
+                    continue
+                ray_dn = mi.Ray3f(
+                    mi.Point3f(key[0], key[1], float(r["tx_z_m"]) + 200.0),
+                    mi.Vector3f(0.0, 0.0, -1.0),
+                )
+                si_dn = ctx.scene.mi_scene.ray_intersect(ray_dn)
+                roof_z_cache[key] = (
+                    float((float(r["tx_z_m"]) + 200.0) - float(si_dn.t[0]))
+                    if bool(si_dn.is_valid()[0])
+                    else float(r["terrain_z"])
+                )
+        finally:
+            del ctx
+    else:
+        roof_z_cache = dict(roof_z_override(cells_df)) if callable(roof_z_override) else dict(roof_z_override)
 
     sector_groups = list(cells_df.groupby(["enb_id", "azimuth_deg"]))
     active_specs: list[dict[str, Any]] = []
@@ -320,12 +560,13 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
     t_search0 = time.perf_counter()
     tuned_sectors = 0
+    tracer_fn = stage_tracer if stage_tracer is not None else _trace_and_score_stage
 
     if active_specs:
         # Stage A1: Coarse azimuth sweep across all active sectors (batched per EARFCN)
         coarse_az = [-b_az, -15.0, -5.0, 0.0, 5.0, 15.0, b_az]
         cands_a1 = [[(d_az, 0.0, 0.0) for d_az in coarse_az] for _ in active_specs]
-        res_a1_all = _trace_and_score_stage(
+        res_a1_all = tracer_fn(
             cfg, cal_dir, "a1", active_specs, cands_a1, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
 
@@ -344,7 +585,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
         # Stage A2: Fine azimuth sweep
         t_a2 = time.perf_counter()
-        res_a2_all = _trace_and_score_stage(
+        res_a2_all = tracer_fn(
             cfg, cal_dir, "a2", active_specs, cands_a2, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
         cands_b: list[list[tuple[float, float, float]]] = []
@@ -352,7 +593,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
             best_a2 = _pick_best_candidate(res_a2, base_r["hit_pct"] - 5.0) or best_a1
             best_az = best_a2["delta_az"]
             rep_row = spec["rep_row"]
-            roof_z = roof_z_cache[(float(rep_row["local_x"]), float(rep_row["local_y"]))]
+            roof_z = _lookup_roof_z(roof_z_cache, rep_row)
             valid_dh = [
                 float(dh)
                 for dh in (-b_height, 0.0, b_height)
@@ -368,7 +609,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
         # Stage B: Height (+-2m) x Electrical tilt (+-2 deg)
         t_b = time.perf_counter()
-        res_b_all = _trace_and_score_stage(
+        res_b_all = tracer_fn(
             cfg, cal_dir, "b", active_specs, cands_b, rt_search, min_meas, min_sim, feeder_loss, batch_size=search_batch_size
         )
         print(f"  Stage B (height x tilt) finished in {time.perf_counter() - t_b:.1f}s", flush=True)
@@ -430,14 +671,35 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cal_cells["electrical_tilt_deg"] = cal_cells["raw_electrical_tilt_deg"] + cal_cells["delta_electrical_tilt_deg"]
     cal_cells["total_tilt_deg"] = cal_cells["electrical_tilt_deg"] + cal_cells["mechanical_tilt_deg"]
 
-    # Full-fidelity calibrated ray trace into outputs/calibrated/
-    run_simulation(cfg=cfg, save_dir=cal_dir, cells_df_override=cal_cells)
+    # Full-fidelity calibrated ray trace into cal_dir
+    sim_fn = full_simulator if full_simulator is not None else run_simulation
+    worker_args = {}
+    if fit_scanner_df is not None and full_simulator is None:
+        worker_args = dict(explicit_config_path=cfg["paths"]["fit_snapshot"], experiment_mode=True)
+    sim_fn(cfg=cfg, save_dir=cal_dir, cells_df_override=cal_cells, **worker_args)
 
-    # Stage C: Per-cell bounded RS power calibration (+-2.0 dBm) using train split only
+    # Stage C: Per-cell bounded RS power calibration (+-2.0 dBm) using train/fit split only
     cal_pg, cal_manifest = load_simulation_cache(cal_dir)
-    scan_train_all = scan_match[scan_match["is_train"]].merge(
+    if fit_scanner_df is not None:
+        ids = cal_manifest["cell_id"]
+        if (ids.isna().any() or not ids.is_unique or not cal_cells.cell_id.is_unique
+                or set(ids) != set(cal_cells.cell_id)):
+            raise ValueError("Incomplete or duplicate cell_id inventory in tx_manifest.")
+        expected = cal_cells.set_index("cell_id").loc[ids]
+        if not np.array_equal(expected.channel_number.to_numpy(), cal_manifest.earfcn.to_numpy()):
+            raise ValueError("tx_manifest earfcn differs from cell channel_number.")
+        if not np.allclose(expected.rs_power_dbm, cal_manifest.rs_power_dbm, atol=1e-9, rtol=0):
+            raise ValueError("Pre-fit RS power differs from tx_manifest.")
+    if cal_manifest.duplicated(["earfcn", "cell_id"]).any():
+        raise ValueError("Join integrity violation: duplicate (earfcn, cell_id) keys in tx_manifest.")
+
+    scan_train_for_c = scan_match[scan_match["is_train"]].drop(columns=["earfcn"], errors="ignore")
+    scan_train_all = scan_train_for_c.merge(
         cal_manifest[["cell_id", "earfcn", "slice_idx", "rs_power_dbm"]], on="cell_id", how="inner"
     )
+    if len(scan_train_all) > 0:
+        _validate_channel_earfcn_consistency(scan_train_all, "stage_c_manifest_join")
+
     power_deltas: dict[int, float] = {}
     for cid, grp in scan_train_all.groupby("cell_id"):
         ch = int(grp["earfcn"].iloc[0])
@@ -453,11 +715,25 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cal_cells["delta_rs_power_dbm"] = cal_cells["cell_id"].map(power_deltas).fillna(0.0).astype(np.float64)
     cal_cells["rs_power_dbm"] = cal_cells["raw_rs_power_dbm"] + cal_cells["delta_rs_power_dbm"]
 
-    cal_manifest["rs_power_dbm"] = cal_manifest["cell_id"].map(
-        dict(zip(cal_cells["cell_id"], cal_cells["rs_power_dbm"]))
+    power_map = dict(zip(cal_cells["cell_id"], cal_cells["rs_power_dbm"]))
+    cal_manifest["rs_power_dbm"] = cal_manifest["cell_id"].map(power_map).astype(np.float64)
+
+    manifest_check = cal_manifest[["cell_id", "rs_power_dbm"]].merge(
+        cal_cells[["cell_id", "rs_power_dbm"]],
+        on="cell_id",
+        how="inner",
+        suffixes=("_manifest", "_cells"),
     )
-    cal_manifest.to_parquet(cal_dir / "tx_manifest.parquet", index=False)
-    cal_cells.to_parquet(cal_dir / "calibrated_cells_4km.parquet", index=False)
+    if len(manifest_check) != len(cal_manifest) or not np.allclose(
+        manifest_check["rs_power_dbm_manifest"].to_numpy(dtype=np.float64),
+        manifest_check["rs_power_dbm_cells"].to_numpy(dtype=np.float64),
+        atol=1e-9,
+        rtol=0.0,
+    ):
+        raise ValueError("Post-Stage-C consistency failure: tx_manifest and calibrated_cells disagree on rs_power_dbm.")
+
+    manifest_path = _atomic_write_parquet(cal_dir / "tx_manifest.parquet", cal_manifest)
+    cal_cells_path = _atomic_write_parquet(cal_dir / "calibrated_cells_4km.parquet", cal_cells)
 
     assert np.all(np.abs(cal_cells["delta_height_m"]) <= b_height + 1e-9)
     assert np.all(np.abs(cal_cells["delta_azimuth_deg"]) <= b_az + 1e-9)
@@ -471,7 +747,27 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "raw_electrical_tilt_deg", "delta_electrical_tilt_deg", "electrical_tilt_deg",
         "raw_rs_power_dbm", "delta_rs_power_dbm", "rs_power_dbm",
     ]
-    cal_cells[offset_cols].to_csv(cal_dir / "calibration_offsets.csv", index=False)
+    offsets_path = _atomic_write_csv(cal_dir / "calibration_offsets.csv", cal_cells[offset_cols])
+
+    post_power_kpis = _recompute_post_power_kpis(cal_dir, cal_pg, cal_manifest, cfg)
+
+    if suppress_validation:
+        return {
+            "mode": "development_fit_only",
+            "bounds": bounds,
+            "sectors_total": len(sector_groups),
+            "sectors_active_ge30_train": len(active_specs),
+            "sectors_geometry_tuned": tuned_sectors,
+            "cells_total": int(len(cal_cells)),
+            "cells_power_tuned": len(power_deltas),
+            "fit_samples": int(len(scan_match)),
+            "calibrated_cells_path": str(cal_cells_path),
+            "offsets_path": str(offsets_path),
+            "manifest_path": str(manifest_path),
+            "save_dir": str(cal_dir),
+            "post_power_kpis": post_power_kpis,
+            "validation_suppressed": True,
+        }
 
     run_validation(cfg=cfg, sim_dir=cal_dir, generate_plots=True)
 
@@ -489,8 +785,7 @@ def run_calibration(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "raw_baseline_split": raw_split,
         "calibrated_split": cal_split,
     }
-    with (cal_dir / "calibration_report.json").open("w", encoding="utf-8") as f:
-        json.dump(report, f, indent=2)
+    _atomic_write_json(cal_dir / "calibration_report.json", report)
 
     print("\n" + "=" * 75)
     print("CALIBRATION TRAIN vs. 30% SPATIAL HOLDOUT COMPARISON (Per-cell_id)")

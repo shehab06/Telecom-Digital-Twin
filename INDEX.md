@@ -16,14 +16,14 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
    - `_build_regular_surface_mesh()` `L26` | `build_terrain_mesh()` `L80` | `build_measurement_surface()` `L97` | `build_buildings_mesh()` `L116` | `write_scene_xml()` `L225` | `check_scene_and_tx_clearance()` `L256` | **`run_build_scene()` `L329`**
 5. **`src/rf_model.py` (145 lines)** — 3GPP LTE EARFCN-to-band mapping, antenna orientation, sub-1 GHz ITU material callback, scattering, link budget.
    - `earfcn_to_band_info()` `L25` | `sector_orientation_rad()` `L37` | `extend_itu_materials()` `L49` | `_build_planar_array()` `L76` | `apply_scattering_coefficients()` `L90` | **`configure_scene_rf()` `L102`** | `path_gain_to_rsrp_dbm()` `L124` | `fspl_db()` `L140`
-6. **`src/simulator.py` (542 lines)** — Shared multi-band Sionna RT ray-tracing engine with auto-batching and subprocess EARFCN isolation.
-   - `class SimulationContext` `L34` | `load_simulation_context()` `L44` | `auto_batch_size_for_grid()` `L72` | **`trace_cells_for_earfcn()` `L108`** | `_run_earfcn_worker_in_process()` `L194` | `_trace_earfcn_in_subprocess()` `L220` | **`run_simulation()` `L325`** | `_parse_args()` `L509`
+6. **`src/simulator.py` (640 lines)** — Shared multi-band Sionna RT ray-tracing engine with auto-batching and subprocess EARFCN isolation.
+   - `SimulationContext` `L35` | `load_simulation_context` `L45` | `auto_batch_size_for_grid` `L76` | `trace_cells_for_earfcn` `L114` | `build_worker_env` `L229` | `_trace_earfcn_in_subprocess` `L268` | `run_simulation` `L399` | `_load_worker_config` `L595`
 7. **`src/kpi_engine.py` (196 lines)** — Per-EARFCN co-channel SINR, composite best-server RSRP/SINR maps, outdoor KPI stats, cache loader.
    - `local_xy_to_grid_rc()` `L12` | **`compute_earfcn_kpis()` `L27`** | `summarize_outdoor_kpis()` `L75` | **`compute_composite_kpis()` `L125`** | `load_simulation_cache()` `L186`
 8. **`src/validate.py` (397 lines)** — Tier-1 (per-`cell_id`) and Tier-2 (best-server) validation against scanner & phone drive-tests.
    - `compute_error_metrics()` `L28` | **`evaluate_per_cell_id()` `L62`** | **`evaluate_best_server()` `L179`** | **`run_validation()` `L261`** | `_print_validation_report()` `L342` | `_parse_args()` `L388`
-9. **`src/calibrate.py` (518 lines)** — Mentor-bounded coordinate calibration (`±2 m`, `±25°`, `±2°`, `±2 dBm`) with 70/30 spatial train/holdout split.
-   - `assign_spatial_train_mask()` `L25` | `_score_sector_candidates()` `L37` | `_pick_best_candidate()` `L77` | `_trace_and_score_stage()` `L91` | `_eval_split_per_cell()` `L156` | **`run_calibration()` `L208`**
+9. **`src/calibrate.py` (813 lines)** — Mentor-bounded coordinate calibration (`±2 m`, `±25°`, `±2°`, `±2 dBm`) with 70/30 spatial train/holdout split.
+   - `assign_spatial_train_mask` `L29` | `_score_sector_candidates` `L41` | `_pick_best_candidate` `L81` | `_trace_and_score_stage` `L95` | `_eval_split_per_cell` `L161` | `run_calibration` `L372`
 10. **`src/whatif.py` (796 lines)** — Stateful multi-band What-If engine: instant power/outage edits, selective single-sector GPU re-trace, neighbor impact, scenario export.
     - `_select_edit_mask()` `L40` | **`apply_scenario_edits()` `L84`** | `_compute_stats_deltas()` `L246` | `_compute_neighbor_impact()` `L255` | `_kill_process_tree()` `L302` | **`class WhatIfEngine` `L312`** (`_get_ctx`, `_retrace_via_subprocess`, `evaluate`, `export_scenario`, `_plot_3panel`, `_plot_cdf_dashboard`) | `_demo_scenario()` `L747`
 11. **`src/retrace_worker.py` (68 lines)** — Isolated main-thread GPU worker for selective What-If Sionna/Dr.Jit re-tracing.
@@ -71,3 +71,12 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
+
+## Phase 1 experiments
+
+- `src/experiments/preflight.py` — `inspect_host` `L423` | `write_inventory` `L546` | `build_reference_replay_report` `L597` · `tests/experiments/test_preflight.py`
+- `src/experiments/splits.py` — `make_splits` `L232` | `audit_spatial_splits` `L306` | `make_dev_views` `L433` | `make_road_segment_splits` `L805` | `select_independent_region` `L1221` | `save_split_artifacts` `L1564` · `tests/experiments/test_splits.py`
+- `src/experiments/runs.py` — `TrialSpec` `L602` | `TrialContext` `L636` | `create_trial` `L838` · `tests/experiments/test_runs.py`
+- `src/experiments/metrics.py` — `compute_smooth_monotonic_loss` `L230` | `build_predictions_table` `L319` | `aggregate_link_tiles` `L622` | `bootstrap_paired_diff` `L754` | `score` `L1472` · `tests/experiments/test_metrics.py`
+- `src/experiments/development.py` — `run_development` `L288` · `tests/experiments/test_development.py`
+- [Phase 1 report](docs/implementation/reviews/phase-1/PHASE_SUMMARY.md) · [Progress](docs/implementation/PROGRESS.md) · [Validation](docs/implementation/VALIDATION_MATRIX.md)

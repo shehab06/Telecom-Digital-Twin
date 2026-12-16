@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import traceback
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ from src.config import (
     save_config_snapshot,
 )
 from src.kpi_engine import compute_composite_kpis, load_simulation_cache, local_xy_to_grid_rc
+from src.experiments.phase2_gui import PROFILES, Phase2Request, reports
 from src.prepare_data import sample_raster_local
 from src.rf_model import earfcn_to_band_info
 from src.run_setup import configure_named_run
@@ -557,6 +559,7 @@ class AppState:
         self.job_lock = threading.Lock()
         self.job_proc: subprocess.Popen[str] | None = None
         self.job_cancelled = False
+        self.pause_file: Path | None = None
         self.area_job: dict[str, Any] = {
             "status": "idle",
             "run_name": None,
@@ -927,12 +930,16 @@ class AppState:
         snap_path: str,
         env_run_name: str,
         stages: list[tuple[str, tuple[str, ...]]],
+        phase2: Phase2Request | None = None,
     ) -> dict[str, Any]:
         with self.job_lock:
             if self.area_job["status"] == "running":
                 raise HTTPException(status_code=409, detail="A pipeline or area simulation job is already running.")
             self.job_cancelled = False
+            pause_file = ROOT_DIR / "outputs" / "phase2" / f".pause-{uuid.uuid4().hex}" if phase2 else None
+            self.pause_file = pause_file
             self.area_job = {
+                "phase2": phase2.model_dump() if phase2 else None,
                 "status": "running",
                 "run_name": run_label,
                 "current_stage": stages[0][0],
@@ -957,6 +964,8 @@ class AppState:
                         self.area_job["log_tail"] = list(logs)
 
                     child_env = os.environ.copy()
+                    if pause_file:
+                        child_env["VDT_PHASE2_PAUSE"] = str(pause_file)
                     child_env["PYTHONIOENCODING"] = "utf-8"
                     child_env["PYTHONUNBUFFERED"] = "1"
                     if stage_name == "test":
@@ -985,6 +994,10 @@ class AppState:
                         )
                         with self.job_lock:
                             self.job_proc = proc
+                            if self.job_cancelled:
+                                _kill_process_tree(proc.pid)
+                                if sys.platform != "win32":
+                                    proc.kill()
 
                         assert proc.stdout is not None
                         for line in proc.stdout:
@@ -1024,6 +1037,10 @@ class AppState:
 
                     if cancelled:
                         raise RuntimeError("Job cancelled by user.")
+                    if phase2 and rc in (75, 76):
+                        with self.job_lock:
+                            self.area_job.update(status="paused", error="Time budget reached." if rc == 75 else None)
+                        return
                     if rc != 0:
                         raise RuntimeError(f"Stage '{stage_name}' failed with exit code {rc}.")
 
@@ -1044,6 +1061,10 @@ class AppState:
                         self.area_job["status"] = "error"
                         self.area_job["error"] = str(exc)
                     self.area_job["log_tail"] = list(logs)
+
+            finally:
+                if pause_file:
+                    pause_file.unlink(missing_ok=True)
 
         t = threading.Thread(target=_worker, name="pipeline-job-runner", daemon=True)
         t.start()
@@ -1130,8 +1151,7 @@ class AppState:
                 if sys.platform != "win32":
                     proc.kill()
             if self.area_job["status"] == "running":
-                self.area_job["status"] = "cancelled"
-                self.area_job["error"] = "Cancelled by user."
+                self.area_job["error"] = "Stopping job..."
             return dict(self.area_job)
 
 
@@ -1280,6 +1300,34 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
             return _sanitize_json({"saved": fname, "config_files": config_files, "config": cfg_data, "raw_yaml": raw_yaml})
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/phase2")
+    def get_phase2(source: str | None = None, study: str = "") -> dict[str, Any]:
+        try:
+            return _sanitize_json(reports(source, study)) if source else {"profiles": PROFILES}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/phase2")
+    def post_phase2(req: Phase2Request) -> dict[str, Any]:
+        try:
+            name, snapshot, cmd = req.command()
+            return state._launch_stages_job(name, str(snapshot), name,
+                                            [("Phase 2 / " + req.stage, cmd)], phase2=req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/phase2/pause")
+    def pause_phase2() -> dict[str, Any]:
+        with state.job_lock:
+            job = state.area_job
+            if (job["status"] != "running" or not state.pause_file
+                    or job["phase2"]["stage"] in ("gradient", "fit")):
+                raise HTTPException(409, "No active solver sweep to pause.")
+            state.pause_file.parent.mkdir(parents=True, exist_ok=True)
+            state.pause_file.touch()
+            job["error"] = "Pausing at the next profile boundary..."
+            return dict(job)
 
     @app.post("/api/run_pipeline")
     def post_run_pipeline(req: RunPipelineRequest) -> dict[str, Any]:

@@ -23,6 +23,28 @@ Programmatically verified against `/home/ahmad/Downloads/hand/dispatch.json` (`0
 
 ---
 
+### Phase 2 solver profiles
+
+W1-06 expands the A–D references above. See [all profiles at seed 42](PHASE_2_PROFILES.csv). Each YAML inherits the complete default configuration. Keep the scene, materials, RF settings, transmitter inventory, evaluation grid and data split fixed for this comparison.
+
+| Group | Profiles | Purpose |
+|---|---:|---|
+| Reference | 4 | Original A–D combinations of samples and depth |
+| Factorial additions | 44 | With the references, cross A–D with diffuse reflection on/off, refraction on/off and three diffraction modes (off, wedges only, wedges plus edges). Keep LOS and specular reflection on. |
+| Diagnostic | 8 | For each reference, disable LOS or specular reflection individually to measure its contribution. |
+| Extended | 132 | Optional remaining flag combinations. Treat disabled LOS or specular reflection as diagnostic only. |
+
+The full design excludes edge diffraction without diffraction and cases with every propagation mechanism disabled. Six digits after A–D encode LOS, specular reflection, diffuse reflection, refraction, diffraction and edge diffraction in that order (1 means enabled). Use seed 42 for paired screening and repeat shortlisted comparisons with seeds 101 and 202. Never select a seed by accuracy.
+
+Generate inputs from the repository root with these commands. Each command refreshes the generated files and manifest in its output directory.
+
+```powershell
+.venv\Scripts\python.exe -m src.experiments.solver_matrix
+.venv\Scripts\python.exe -m src.experiments.solver_matrix --full --out outputs/phase2_full
+```
+
+Use the generated `profiles.csv` as the input list. The default list has 56 profiles. The full list includes those 56. Add `--seeds 42 101 202` to generate paired repeats. These files specify inputs only. Use isolated experiment runs and the W1-06 validation rules for scoring, reporting failed trials and selecting a provisional profile.
+
 ## 2. Proposed Experimental Protocol & Decision Thresholds (For Phase 0 Sign-Off)
 
 Frozen in `protocol.json` during `W1-08` (Phase 3) before any Week 2 validation ranking:

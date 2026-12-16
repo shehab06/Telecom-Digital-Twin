@@ -72,6 +72,13 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
 
+## Phase 2 solver experiments
+
+- [Run guide and initial results](docs/implementation/PHASE_2.md) · `src/experiments/phase2.py` — `prepare` L22, `validate` L204, `search` L233, `main` L393 · `src/experiments/gradient_probe.py` — `worker` L31, `probe` L138
+- Studio tab `web/phase2.js` L2 · `web/index.html` L510 · `src/experiments/phase2_gui.py` — `Phase2Request` L16, `reports` L49 · `src/app.py` — `/api/phase2` L1304
+
+- [Solver profiles](docs/implementation/MASTER_PLAN.md#phase-2-solver-profiles) · `src/experiments/solver_matrix.py` — `factorial_profiles` L15 · [Full matrix](docs/implementation/PHASE_2_PROFILES.csv)
+
 ## Phase 1 experiments
 
 - `src/experiments/preflight.py` — `inspect_host` `L423` | `write_inventory` `L546` | `build_reference_replay_report` `L597` · `tests/experiments/test_preflight.py`

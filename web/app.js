@@ -1779,12 +1779,14 @@ async function openPipelineModal() {
     $("cfg-yaml-text").value = data.active_yaml;
     $("pipe-run-name").value = data.active_run === "default" ? "exp_gui_run" : data.active_run;
     renderStudioRunsTable(data.runs, data.active_run);
+    phase2Studio.open(data);
   } catch (err) {
     showToast(`Failed to open Pipeline Studio: ${err.message}`);
   }
 }
 
 function closePipelineModal() {
+  phase2Studio.close();
   $("pipeline-modal").classList.add("hidden");
   if (state.pipelinePollTimer) {
     clearInterval(state.pipelinePollTimer);

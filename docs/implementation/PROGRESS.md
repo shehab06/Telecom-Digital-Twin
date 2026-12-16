@@ -1,7 +1,7 @@
 # Implementation Progress Tracker (Revision 4 — Dual-Axis Code/Fixture vs. GPU Evidence Tracking)
 
 **Phase 1** — Baseline and scientific validation. [CPU evidence and review](reviews/phase-1/PHASE_SUMMARY.md).
-**Next decision** — Approve Phase 2 and decide whether to adopt the proposed 150 m inner neighborhoods.
+**Phase 2** — [Local GPU pilot and run guide](PHASE_2.md). The 150 m inner split is experimental pending protocol freeze.
 
 ## Phase Status Summary
 
@@ -9,7 +9,7 @@
 |---|---|---|---|---|
 | Phase 0 | Project Audit & Implementation Plan | `VERIFIED` (Reviews Complete & Resolved) | `NOT_REQUIRED` | `APPROVED` |
 | Phase 1 | Baseline and scientific validation | `FIXTURE_VERIFIED` | `BLOCKED_BY_BLK-001` for archival replay and physical refit | `AWAITING_HUMAN_APPROVAL` |
-| Phase 2 | Week 1 Sionna RT Calibration & Initial Gradient Probe | `PENDING` | `PENDING` (`BLK-001`) | Not yet requested |
+| Phase 2 | Week 1 Sionna RT Calibration & Initial Gradient Probe | Runner implemented, fixture review pending | Local refit, pilot, scattering sweep and initial gradient probe complete. Full comparisons pending. | Implementation requested |
 | Phase 3 | Physical Input Calibration & Week 1 Freeze | `PENDING` | `PENDING` (`BLK-001`, `BLK-004`) | Not yet requested |
 | Phase 4 | Week 2 RT Screen, Combined Inputs & Materials | `PENDING` | `PENDING` (`BLK-001`, `BLK-004`) | Not yet requested |
 | Phase 5 | Material Optimization Algorithms (6 Optimizers) | `PENDING` | `PENDING` (`BLK-001` smoke) | Not yet requested |

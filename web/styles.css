@@ -991,3 +991,21 @@ table.mini th {
     grid-template-columns: 1fr;
   }
 }
+
+.studio-nav { padding: 10px 14px 0; }
+#p2-body { grid-template-columns: minmax(275px, 320px) minmax(0, 1fr); gap: 20px; }
+#p2-controls { display: grid; gap: 10px; padding: 0; border: 0; min-width: 0; }
+#p2-body label { display: grid; gap: 5px; font-size: 12px; flex: 1; min-width: 0; color: var(--muted); }
+#p2-body select, #p2-body input { width: 100%; min-width: 0; box-sizing: border-box; }
+#p2-body .modal-sub { line-height: 1.5; margin-bottom: 10px; }
+#p2-profiles { height: 125px; font-size: 11px; }
+.p2-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+#p2-status { margin: 0 0 10px; overflow-wrap: anywhere; }
+#p2-log { max-height: 135px; overflow: auto; flex: none; }
+.p2-scroll { overflow: auto; max-height: 42vh; margin-bottom: 10px; }
+#p2-table { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#p2-table th { position: sticky; top: 0; background: var(--panel-alt); }
+#p2-table th button { border: 0; padding: 3px; color: var(--accent); background: none; font-size: 11px; }
+#p2-table td { text-align: right; }
+#p2-table td:first-child { text-align: left; }
+@media (max-width: 800px) { #p2-body { grid-template-columns: minmax(0, 1fr); } }

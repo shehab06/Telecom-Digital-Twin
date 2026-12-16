@@ -220,7 +220,7 @@ def _atomic_write_parquet(path: Path, df: pd.DataFrame) -> Path:
         os.close(fd)
         tmp_path = Path(raw_name)
         df.to_parquet(tmp_path, index=False)
-        with tmp_path.open("rb") as f:
+        with tmp_path.open("r+b") as f:  # Windows requires write access for fsync.
             os.fsync(f.fileno())
         os.replace(tmp_path, target)
         return target

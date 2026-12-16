@@ -1,0 +1,635 @@
+{
+  "source": "testnew",
+  "cell": 306709,
+  "observations": 801,
+  "seed": 42,
+  "samples_per_tx": 100000,
+  "max_depth": 3,
+  "steps": [
+    0.01,
+    0.005
+  ],
+  "modes": {
+    "specular": {
+      "mode": "specular",
+      "flags": {
+        "los": true,
+        "specular_reflection": true,
+        "diffuse_reflection": false,
+        "refraction": false,
+        "diffraction": false,
+        "edge_diffraction": false
+      },
+      "rows": [
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 0.6766412258148193,
+          "fd": [
+            0.6706953048706055,
+            0.6751537322998047
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 0.09883484244346619,
+          "fd": [
+            0.09784698486328125,
+            0.098419189453125
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.05152542144060135,
+          "fd": [
+            -0.05161762237548828,
+            -0.05173683166503906
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.007526197470724583,
+          "fd": [
+            -0.00743865966796875,
+            -0.00762939453125
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.43215763568878174,
+          "fd": [
+            -0.43201446533203125,
+            -0.43206214904785156
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.06312401592731476,
+          "fd": [
+            -0.063323974609375,
+            -0.0637054443359375
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 3.3282389640808105,
+          "fd": [
+            0.156402587890625,
+            4.563808441162109
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 0.4861510992050171,
+          "fd": [
+            0.02288818359375,
+            0.6664276123046875
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.03770051896572113,
+          "fd": [
+            -0.03688335418701172,
+            -0.03681182861328125
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.0055068195797502995,
+          "fd": [
+            -0.00553131103515625,
+            -0.005340576171875
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            -0.003337860107421875,
+            -0.001621246337890625
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            -0.000762939453125,
+            -0.000762939453125
+          ],
+          "status": "numerical_only"
+        }
+      ]
+    },
+    "diffuse": {
+      "mode": "diffuse",
+      "flags": {
+        "los": true,
+        "specular_reflection": true,
+        "diffuse_reflection": true,
+        "refraction": false,
+        "diffraction": false,
+        "edge_diffraction": false
+      },
+      "rows": [
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.5800570845603943,
+          "fd": [
+            -0.5812644958496094,
+            -0.5804061889648438
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.0992107093334198,
+          "fd": [
+            -0.09946823120117188,
+            -0.09899139404296875
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.20250894129276276,
+          "fd": [
+            -0.20241737365722656,
+            -0.2025604248046875
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.03463638946413994,
+          "fd": [
+            -0.0347137451171875,
+            -0.034332275390625
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -1.8682769536972046,
+          "fd": [
+            -23.198318481445312,
+            -48.69880676269531
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.31954386830329895,
+          "fd": [
+            -3.967761993408203,
+            -8.329391479492188
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -41.50273132324219,
+          "fd": [
+            -29.916954040527344,
+            -42.27309226989746
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -7.098418235778809,
+          "fd": [
+            -5.116844177246094,
+            -7.230186462402344
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.019744185730814934,
+          "fd": [
+            -0.017547607421875,
+            -0.01468658447265625
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.0033769658766686916,
+          "fd": [
+            -0.002956390380859375,
+            -0.00247955322265625
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            0.0,
+            0.0
+          ],
+          "status": "flat"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            0.0,
+            0.0
+          ],
+          "status": "flat"
+        }
+      ]
+    },
+    "diffraction": {
+      "mode": "diffraction",
+      "flags": {
+        "los": true,
+        "specular_reflection": true,
+        "diffuse_reflection": true,
+        "refraction": false,
+        "diffraction": true,
+        "edge_diffraction": true
+      },
+      "rows": [
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 0.45828917622566223,
+          "fd": [
+            0.45206546783447266,
+            0.4567146301269531
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 5.239999771118164,
+          "scale": 5.239999771118164,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 0.07552330940961838,
+          "fd": [
+            -2.336883544921875,
+            0.07781982421875
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.007597814779728651,
+          "fd": [
+            -0.0075817108154296875,
+            -0.0075817108154296875
+          ],
+          "status": "verified"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.07544974237680435,
+          "scale": 0.07544974237680435,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.0012520720483735204,
+          "fd": [
+            -2.498912811279297,
+            -0.00152587890625
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.7516549229621887,
+          "fd": [
+            -5.006599426269531,
+            -6.31861686706543
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "buildings_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.4000000059604645,
+          "scale": 1.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.12386813014745712,
+          "fd": [
+            1.6028404235839844,
+            -12.094879150390625
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "interior",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 18.697704315185547,
+          "fd": [
+            20.19948959350586,
+            20.792722702026367
+          ],
+          "status": "numerical_only"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "relative_permittivity",
+          "stage": "full",
+          "base": 3.0,
+          "scale": 3.0,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": 3.081233501434326,
+          "fd": [
+            3.328704833984375,
+            -1.4364242553710938
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "interior",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.00982204731553793,
+          "fd": [
+            -0.00820159912109375,
+            -0.013637542724609375
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "conductivity",
+          "stage": "full",
+          "base": 0.0007283840677700937,
+          "scale": 0.0007283840677700937,
+          "one_sided": false,
+          "noise_floor": 0.0001,
+          "ad": -0.0016186160501092672,
+          "fd": [
+            0.06933212280273438,
+            5.116844177246094
+          ],
+          "status": "discontinuous"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "interior",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            4.76837158203125e-05,
+            9.5367431640625e-05
+          ],
+          "status": "flat"
+        },
+        {
+          "material": "terrain_mat",
+          "parameter": "scattering_coefficient",
+          "stage": "full",
+          "base": 0.0,
+          "scale": 1.0,
+          "one_sided": true,
+          "noise_floor": 0.0001,
+          "ad": 0.0,
+          "fd": [
+            -10.773658752441406,
+            0.0
+          ],
+          "status": "discontinuous"
+        }
+      ]
+    },
+    "slab": {
+      "mode": "slab",
+      "flags": {
+        "los": true,
+        "specular_reflection": true,
+        "diffuse_reflection": false,
+        "refraction": false,
+        "diffraction": false,
+        "edge_diffraction": false
+      },
+      "sweep": [
+        {
+          "thickness_m": 0.48,
+          "full_loss": 32.40754318237305
+        },
+        {
+          "thickness_m": 0.49,
+          "full_loss": 32.409019470214844
+        },
+        {
+          "thickness_m": 0.495,
+          "full_loss": 32.413963317871094
+        },
+        {
+          "thickness_m": 0.5,
+          "full_loss": 32.42062759399414
+        },
+        {
+          "thickness_m": 0.505,
+          "full_loss": 32.39020919799805
+        },
+        {
+          "thickness_m": 0.51,
+          "full_loss": 32.334712982177734
+        },
+        {
+          "thickness_m": 0.52,
+          "full_loss": 32.38559341430664
+        }
+      ]
+    }
+  },
+  "earfcn": 1871
+}

@@ -1,0 +1,121 @@
+{
+  "ray_tracing": {
+    "samples_per_tx": 3000000,
+    "max_depth": 3,
+    "los": true,
+    "specular_reflection": true,
+    "diffuse_reflection": true,
+    "refraction": true,
+    "diffraction": true,
+    "edge_diffraction": true,
+    "seed": 42
+  },
+  "scene_materials": {
+    "building_scattering_coefficient": 0.4,
+    "ground_scattering_coefficient": 0.0
+  },
+  "rf": {
+    "feeder_loss_db": 0.0,
+    "tx_array": {
+      "num_rows": 4,
+      "num_cols": 1,
+      "vertical_spacing": 0.5,
+      "horizontal_spacing": 0.5,
+      "pattern": "tr38901",
+      "polarization": "V"
+    },
+    "rx_array": {
+      "num_rows": 1,
+      "num_cols": 1,
+      "vertical_spacing": 0.5,
+      "horizontal_spacing": 0.5,
+      "pattern": "iso",
+      "polarization": "V"
+    }
+  },
+  "total_runtime_s": 97.41371350000009,
+  "total_cells": 237,
+  "earfcns": [
+    {
+      "earfcn": 6250,
+      "band_name": "B20",
+      "band_label": "800 MHz",
+      "freq_hz": 801000000.0,
+      "num_cells": 56,
+      "shape": [
+        56,
+        200,
+        200
+      ],
+      "runtime_s": 25.54051699999991,
+      "outdoor_hit_pct": 95.21737378621218,
+      "outdoor_best_rsrp_dbm": {
+        "min": -250.0,
+        "median": -71.2849349975586,
+        "mean": -81.26963806152344,
+        "max": -40.18307113647461
+      }
+    },
+    {
+      "earfcn": 1700,
+      "band_name": "B3",
+      "band_label": "1800 MHz",
+      "freq_hz": 1855000000.0,
+      "num_cells": 64,
+      "shape": [
+        64,
+        200,
+        200
+      ],
+      "runtime_s": 25.274465699999837,
+      "outdoor_hit_pct": 95.2133446150127,
+      "outdoor_best_rsrp_dbm": {
+        "min": -250.0,
+        "median": -79.76075744628906,
+        "mean": -89.03802490234375,
+        "max": -46.920021057128906
+      }
+    },
+    {
+      "earfcn": 1871,
+      "band_name": "B3",
+      "band_label": "1800 MHz",
+      "freq_hz": 1872100000.0,
+      "num_cells": 65,
+      "shape": [
+        65,
+        200,
+        200
+      ],
+      "runtime_s": 25.027118499999688,
+      "outdoor_hit_pct": 95.24960715580805,
+      "outdoor_best_rsrp_dbm": {
+        "min": -250.0,
+        "median": -80.16254425048828,
+        "mean": -89.43924713134766,
+        "max": -47.28813552856445
+      }
+    },
+    {
+      "earfcn": 2850,
+      "band_name": "B7",
+      "band_label": "2600 MHz",
+      "freq_hz": 2630000000.0,
+      "num_cells": 52,
+      "shape": [
+        52,
+        200,
+        200
+      ],
+      "runtime_s": 21.398855599999933,
+      "outdoor_hit_pct": 92.24787461219228,
+      "outdoor_best_rsrp_dbm": {
+        "min": -250.0,
+        "median": -84.90716552734375,
+        "mean": -97.04845428466797,
+        "max": -50.28282928466797
+      }
+    }
+  ],
+  "output_dir": "C:\\Users\\sheha\\Downloads\\Vienna-full-4G-dataset-main\\vienna_digital_twin\\outputs\\phase2\\testnew\\41523926ca1979ae\\calibration_work"
+}

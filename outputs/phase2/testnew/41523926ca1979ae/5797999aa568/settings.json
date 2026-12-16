@@ -1,0 +1,11 @@
+{
+  "source": "testnew",
+  "stage": "pilot",
+  "side": 150,
+  "panel": 2,
+  "batch": 8,
+  "trials": 12,
+  "cost": 0.1,
+  "rho": 0.8,
+  "full": false
+}

@@ -1,0 +1,41 @@
+{
+  "mode": "slab",
+  "flags": {
+    "los": true,
+    "specular_reflection": true,
+    "diffuse_reflection": false,
+    "refraction": false,
+    "diffraction": false,
+    "edge_diffraction": false
+  },
+  "sweep": [
+    {
+      "thickness_m": 0.48,
+      "full_loss": 32.40754318237305
+    },
+    {
+      "thickness_m": 0.49,
+      "full_loss": 32.409019470214844
+    },
+    {
+      "thickness_m": 0.495,
+      "full_loss": 32.413963317871094
+    },
+    {
+      "thickness_m": 0.5,
+      "full_loss": 32.42062759399414
+    },
+    {
+      "thickness_m": 0.505,
+      "full_loss": 32.39020919799805
+    },
+    {
+      "thickness_m": 0.51,
+      "full_loss": 32.334712982177734
+    },
+    {
+      "thickness_m": 0.52,
+      "full_loss": 32.38559341430664
+    }
+  ]
+}

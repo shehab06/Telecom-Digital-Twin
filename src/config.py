@@ -12,6 +12,11 @@ from typing import Any
 import yaml
 
 ROOT_DIR: Path = Path(__file__).resolve().parent.parent
+PHASE2_INPUTS = (
+    "config_snapshot.yaml", "scene/scene.xml", "scene/meas_2km.ply",
+    "scene/terrain.ply", "scene/buildings.ply", "processed/opA_cells_4km.parquet",
+    "processed/opA_scanner_4km.parquet", "processed/outdoor_mask_2km.npy",
+)
 DEFAULT_CONFIG_PATH: Path = ROOT_DIR / "config" / "default.yaml"
 _RUN_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -167,6 +172,7 @@ def _summarize_run_dir(run_name: str, run_dir: Path, cfg_file: Path) -> dict[str
         "has_baseline": has_base,
         "has_calibrated": has_cal,
         "has_custom_scene": (run_dir / "scene" / "scene.xml").exists(),
+        "phase2_ready": run_name != "default" and all((run_dir / p).is_file() for p in PHASE2_INPUTS),
         "baseline_mae_db": _read_mae(base_dir) if has_base else None,
         "calibrated_mae_db": _read_mae(cal_dir) if has_cal else None,
     }

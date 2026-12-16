@@ -7,7 +7,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field
 
-from src.config import ROOT_DIR, sanitize_run_name
+from src.config import PHASE2_INPUTS, ROOT_DIR, sanitize_run_name
 from src.experiments.solver_matrix import factorial_profiles
 
 PROFILES = {name: {"group": group, **rt} for name, group, rt in factorial_profiles()}
@@ -29,11 +29,9 @@ class Phase2Request(BaseModel):
     def command(self):
         name = sanitize_run_name(self.source)
         folder = ROOT_DIR / "outputs" / "runs" / name
-        required = ["config_snapshot.yaml", "scene/scene.xml", "scene/meas_2km.ply",
-                    "processed/opA_cells_4km.parquet", "processed/opA_scanner_4km.parquet",
-                    "processed/outdoor_mask_2km.npy"]
-        if not all((folder / path).is_file() for path in required):
-            raise ValueError("Select a named run with prepared data and a built scene.")
+        missing = [path for path in PHASE2_INPUTS if not (folder / path).is_file()]
+        if missing:
+            raise ValueError(f"Run {name} is missing {', '.join(missing)}. Prepare data and build the scene for this run.")
         args = ["-m", "src.experiments.phase2", name, self.stage]
         for key in ("side", "panel", "batch", "trials", "cost", "rho", "minutes"):
             args.extend(["--" + key, str(getattr(self, key))])
@@ -43,7 +41,7 @@ class Phase2Request(BaseModel):
             if self.stage != "factorial" or not set(self.profiles) <= PROFILES.keys():
                 raise ValueError("Select valid profiles for the factorial experiment.")
             args.extend(["--profiles", *dict.fromkeys(self.profiles)])
-        return name, folder / required[0], tuple(args)
+        return name, folder / "config_snapshot.yaml", tuple(args)
 
 
 def reports(source, study):

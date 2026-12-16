@@ -222,7 +222,7 @@ const phase2Studio = (() => {
     try {
       const [index, job] = await Promise.all([api("/api/phase2"), api("/api/area_job_status")]);
       if (id !== generation) return;
-      const runs = data.runs.filter(r => r.run_name !== "default" && r.has_custom_scene);
+      const runs = data.runs.filter(r => r.phase2_ready);
       const preferred = job.phase2?.source || el("source").value || data.active_run;
       el("source").replaceChildren(...runs.map(r => new Option(r.run_name,r.run_name)));
       if (runs.some(r => r.run_name === preferred)) el("source").value = preferred;

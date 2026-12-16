@@ -6,8 +6,8 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 ## Core Pipeline (`src/`)
 
-1. **`src/config.py` (198 lines)** — YAML config loader, named-run isolation (`VDT_RUN_NAME`/`VDT_CONFIG`), canonical path resolver.
-   - `sanitize_run_name()` `L19` | `_build_paths()` `L31` | **`load_config()` `L91`** | `save_config_snapshot()` `L128` | `_summarize_run_dir()` `L138` | `list_saved_runs()` `L175` | `ensure_dirs()` `L194`
+1. **`src/config.py` (204 lines)** — YAML config loader, named-run isolation (`VDT_RUN_NAME`/`VDT_CONFIG`), canonical path resolver.
+   - `PHASE2_INPUTS` `L15` | `sanitize_run_name()` `L24` | `_build_paths()` `L36` | **`load_config()` `L96`** | `save_config_snapshot()` `L133` | `_summarize_run_dir()` `L143` | `list_saved_runs()` `L181` | `ensure_dirs()` `L200`
 2. **`src/area_crop.py` (375 lines)** — Dynamic windowed GeoTIFF cropping (1 m exact) and city-wide Vienna Operator A overview.
    - `inspect_geotiff_meta()` `L26` | `validate_domain_in_tif_bounds()` `L76` | `crop_geotiff_exact_1m()` `L99` | `crop_area_rasters()` `L178` | `load_active_rasters()` `L233` | `resolve_center_from_enb()` `L252` | `resolve_center_from_latlon()` `L265` | `build_vienna_overview()` `L272`
 3. **`src/prepare_data.py` (440 lines)** — Operator A cell/tower cleaning, scanner/phone projection & filtering, outdoor mask.
@@ -65,9 +65,11 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 ## Configuration, Runners & Plans
 
+- **Colab:** `pack_colab.py` — `find_input()` L14 | `main()` L24 creates the one-time upload. `Telecom-Digital-Twin.ipynb` cells `mount`, `dataset` and `export` reuse inputs and save reports in Google Drive. See [Google Colab](README.md#google-colab).
+
 - **Configs:** `config/default.yaml` (Westbahnhof 4 km sim / 2 km eval, 4 LTE EARFCNs, Sionna RT, mentor bounds) | `config/test1.yaml` (experiment config) | `requirements.txt`
 - **Runners:** `run.sh` (Linux bash runner) | `run.ps1` (Windows PowerShell runner) | `setup.sh` (Colab/Linux environment, uv, dataset download, cloudflared)
-- **`README.md` (85 lines)** — Overview `L1`, Directory Layout `L13`, Quick Start `L43`, Named Runs `L64`, Verified Accuracy Table `L78`.
+- **`README.md` (94 lines)** — Overview `L1`, Directory Layout `L13`, Colab `L43`, PowerShell `L52`, Named Runs `L73`, Verified Accuracy Table `L87`.
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
@@ -75,7 +77,7 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 ## Phase 2 solver experiments
 
 - [Run guide and initial results](docs/implementation/PHASE_2.md) · `src/experiments/phase2.py` — `prepare` L22, `validate` L204, `search` L233, `main` L393 · `src/experiments/gradient_probe.py` — `worker` L31, `probe` L138
-- Studio tab `web/phase2.js` L2 · `web/index.html` L510 · `src/experiments/phase2_gui.py` — `Phase2Request` L16, `reports` L49 · `src/app.py` — `/api/phase2` L1304
+- Studio tab `web/phase2.js` L2 · `web/index.html` L510 · `src/experiments/phase2_gui.py` — `Phase2Request` L16, `reports` L47 · `src/app.py` — `/api/phase2` L1304 · Colab cell `phase2-source`
 
 - [Solver profiles](docs/implementation/MASTER_PLAN.md#phase-2-solver-profiles) · `src/experiments/solver_matrix.py` — `factorial_profiles` L15 · [Full matrix](docs/implementation/PHASE_2_PROFILES.csv)
 
@@ -87,3 +89,5 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - `src/experiments/metrics.py` — `compute_smooth_monotonic_loss` `L230` | `build_predictions_table` `L319` | `aggregate_link_tiles` `L622` | `bootstrap_paired_diff` `L754` | `score` `L1472` · `tests/experiments/test_metrics.py`
 - `src/experiments/development.py` — `run_development` `L288` · `tests/experiments/test_development.py`
 - [Phase 1 report](docs/implementation/reviews/phase-1/PHASE_SUMMARY.md) · [Progress](docs/implementation/PROGRESS.md) · [Validation](docs/implementation/VALIDATION_MATRIX.md)
+- Phase 2 raw split comparison: `src/experiments/compare_splits.py` — `local_splits` L63 | `summarize` L83 | `score_area` L91 | `run_baselines` L123 · `tests/experiments/test_compare_splits.py`.
+- Calibrated comparison: `src/experiments/calibrated_splits.py` — `profile_search` L20 | `fit_models` L33 | `compare` L57 | `main` L80. Run `python -m src.experiments.calibrated_splits --simulate` for raw + calibrated validation using `config/phase2_fit_earfcn6250_mae8_88.yaml`. See `outputs/split_comparison/phase2_fit_earfcn6250_mae8_88/calibrated/` for overall and per-carrier MAE.

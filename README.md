@@ -40,6 +40,15 @@ vienna_digital_twin/
 └── run.ps1                     # Unified PowerShell runner
 ```
 
+## Google Colab
+
+1. Use `outputs/colab/Telecom-Digital-Twin.zip`. If missing, run `python pack_colab.py` locally with the project dependencies and the five uncompressed inputs listed below.
+2. In [Google Colab](https://colab.research.google.com/), upload [Telecom-Digital-Twin.ipynb](Telecom-Digital-Twin.ipynb) and save a copy in Drive.
+3. Select a GPU under **Runtime → Change runtime type**, choose **Runtime → Run all**, and approve the Drive mount. On first use, select the ZIP when prompted or place it at the top level of My Drive beforehand. Use a trusted ZIP because the project code runs with access to Drive.
+4. On later runs, open the saved notebook, choose **Run all**, and approve Drive access if asked. The notebook reads the existing dataset directly and saves a dated report ZIP in `My Drive/Telecom-Digital-Twin/results/`.
+
+Keep `My Drive/Telecom-Digital-Twin/project/data/` in place. Update code in `project/src/` independently of the data. The notebook uses the extracted project even if the original ZIP changes. The included terrain and building crops cover Westbahnhof. Switching areas requires the full city rasters.
+
 ## Quick Start (PowerShell)
 ```powershell
 .\run.ps1 -Setup       # Create standalone Python 3.11 .venv & install requirements

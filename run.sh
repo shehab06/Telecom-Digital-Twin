@@ -12,6 +12,7 @@
 #   ./run.sh --list-runs
 #   ./run.sh --gui
 #   ./run.sh --gui --tunnel
+#   ./run.sh --gui --tunnel=cloudflare
 
 set -euo pipefail
 
@@ -74,7 +75,11 @@ Run & Study Area Options:
 GUI & Sharing Options:
   --host HOST                      Bind host for GUI server (default from config)
   --port PORT                      Bind port for GUI server (default from config, 8000)
-  --tunnel                         Also expose GUI via Cloudflare Quick Tunnel (cloudflared)
+  --tunnel [PROVIDER]              Expose GUI publicly and verify HTTP 200 before printing URL.
+                                   Providers: auto (default: pinggy -> cloudflare -> localhost.run),
+                                              pinggy (fast SSH:443 wildcard DNS, 60m session),
+                                              cloudflare / cloudflared (verified DNS + retry),
+                                              localhost.run / ssh (SSH:22 fallback)
   -h, --help                       Show this help message
 EOF
 }
@@ -91,6 +96,7 @@ GUI=0
 ALL=0
 LIST_RUNS=0
 TUNNEL=0
+TUNNEL_PROVIDER="auto"
 
 RUN_NAME=""
 CONFIG=""
@@ -137,7 +143,15 @@ while [[ $# -gt 0 ]]; do
     --gui|-Gui)                 GUI=1; shift ;;
     --all|-All)                 ALL=1; shift ;;
     --list-runs|-ListRuns)      LIST_RUNS=1; shift ;;
-    --tunnel|-Tunnel)           TUNNEL=1; shift ;;
+    --tunnel|-Tunnel)
+      TUNNEL=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        TUNNEL_PROVIDER="$2"
+        shift 2
+      else
+        shift
+      fi
+      ;;
 
     --run-name|-RunName)        require_val "$@"; RUN_NAME="$2"; shift 2 ;;
     --config|-Config)           require_val "$@"; CONFIG="$2"; shift 2 ;;
@@ -249,8 +263,250 @@ cleanup() {
   if [[ -n "${TUNNEL_PID:-}" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
     kill "$TUNNEL_PID" 2>/dev/null || true
   fi
+  if [[ -n "${TUNNEL_LOG:-}" && -f "$TUNNEL_LOG" ]]; then
+    rm -f "$TUNNEL_LOG" 2>/dev/null || true
+  fi
 }
+trap 'exit 130' INT
+trap 'exit 143' TERM
 trap cleanup EXIT
+
+wait_for_local_gui() {
+  local host="$1"
+  local port="$2"
+  local pid="$3"
+  local deadline=$(( $(date +%s) + 30 ))
+  while (( $(date +%s) < deadline )); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      printf "${C_RED}Error: GUI server exited before becoming ready.${C_RESET}\n" >&2
+      return 1
+    fi
+    if curl -fsS --max-time 2 -o /dev/null "http://${host}:${port}/" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  printf "${C_RED}Error: GUI server did not respond on http://%s:%s within 30s.${C_RESET}\n" "$host" "$port" >&2
+  return 1
+}
+
+check_public_url_http200() {
+  local url="$1"
+  local code
+  code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${url}/" 2>/dev/null || true)"
+  [[ "$code" == "200" ]]
+}
+
+check_doh_dns_ready() {
+  local host="$1"
+  local resp
+  resp="$(curl -fsS --max-time 5 \
+    -H "accept: application/dns-json" \
+    "https://cloudflare-dns.com/dns-query?name=${host}&type=A" 2>/dev/null || true)"
+  [[ "$resp" == *'"Status":0'* && "$resp" == *'"Answer":'* ]]
+}
+
+start_pinggy_tunnel() {
+  local target_host="$1"
+  local target_port="$2"
+  if ! command -v ssh >/dev/null 2>&1; then
+    printf "${C_YELLOW}  ssh is not installed; cannot use Pinggy tunnel.${C_RESET}\n" >&2
+    return 1
+  fi
+
+  TUNNEL_LOG="$(mktemp -t vdt_pinggy_tunnel.XXXXXX.log)"
+  write_step "Opening fast SSH:443 tunnel (Pinggy) to http://${target_host}:${target_port}"
+  ssh -p 443 \
+      -o BatchMode=yes \
+      -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile=/dev/null \
+      -o ServerAliveInterval=30 \
+      -o ServerAliveCountMax=3 \
+      -T -R "0:${target_host}:${target_port}" a.pinggy.io \
+      </dev/null >"$TUNNEL_LOG" 2>&1 &
+  TUNNEL_PID=$!
+
+  local url=""
+  local deadline=$(( $(date +%s) + 20 ))
+  while (( $(date +%s) < deadline )); do
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      break
+    fi
+    url="$(grep -Eo 'https://[a-zA-Z0-9.-]*pinggy[a-zA-Z0-9.-]*' "$TUNNEL_LOG" 2>/dev/null \
+      | grep -Ev '^https://(dashboard|pinggy)\.pinggy\.io$' \
+      | head -n 1 || true)"
+    if [[ -n "$url" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  if [[ -z "$url" ]]; then
+    printf "${C_YELLOW}  Pinggy did not return a tunnel URL.${C_RESET}\n" >&2
+    kill "$TUNNEL_PID" 2>/dev/null || true
+    TUNNEL_PID=""
+    return 1
+  fi
+
+  echo "  Verifying ${url} ..."
+  local verify_deadline=$(( $(date +%s) + 20 ))
+  while (( $(date +%s) < verify_deadline )); do
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      break
+    fi
+    if check_public_url_http200 "$url"; then
+      TUNNEL_URL="$url"
+      ACTIVE_TUNNEL_PROVIDER="Pinggy (ssh:443, 60m free session)"
+      return 0
+    fi
+    sleep 1
+  done
+
+  printf "${C_YELLOW}  Pinggy URL (%s) did not pass HTTP 200 check.${C_RESET}\n" "$url" >&2
+  kill "$TUNNEL_PID" 2>/dev/null || true
+  TUNNEL_PID=""
+  return 1
+}
+
+start_ssh_tunnel() {
+  local target_host="$1"
+  local target_port="$2"
+  if ! command -v ssh >/dev/null 2>&1; then
+    printf "${C_YELLOW}  ssh is not installed; cannot use localhost.run tunnel.${C_RESET}\n" >&2
+    return 1
+  fi
+
+  TUNNEL_LOG="$(mktemp -t vdt_ssh_tunnel.XXXXXX.log)"
+  write_step "Opening instant SSH tunnel (localhost.run) to http://${target_host}:${target_port}"
+  ssh -o BatchMode=yes \
+      -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile=/dev/null \
+      -o ServerAliveInterval=30 \
+      -o ServerAliveCountMax=3 \
+      -T -R "80:${target_host}:${target_port}" nokey@localhost.run \
+      </dev/null >"$TUNNEL_LOG" 2>&1 &
+  TUNNEL_PID=$!
+
+  local url=""
+  local deadline=$(( $(date +%s) + 20 ))
+  while (( $(date +%s) < deadline )); do
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      break
+    fi
+    url="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.lhr\.life' "$TUNNEL_LOG" 2>/dev/null | tail -n 1 || true)"
+    if [[ -n "$url" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  if [[ -z "$url" ]]; then
+    printf "${C_YELLOW}  localhost.run did not return a tunnel URL.${C_RESET}\n" >&2
+    kill "$TUNNEL_PID" 2>/dev/null || true
+    TUNNEL_PID=""
+    return 1
+  fi
+
+  echo "  Verifying ${url} ..."
+  local verify_deadline=$(( $(date +%s) + 30 ))
+  while (( $(date +%s) < verify_deadline )); do
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      break
+    fi
+    if check_public_url_http200 "$url"; then
+      TUNNEL_URL="$url"
+      ACTIVE_TUNNEL_PROVIDER="localhost.run (ssh)"
+      return 0
+    fi
+    sleep 1
+  done
+
+  printf "${C_YELLOW}  localhost.run URL (%s) did not pass HTTP 200 check.${C_RESET}\n" "$url" >&2
+  kill "$TUNNEL_PID" 2>/dev/null || true
+  TUNNEL_PID=""
+  return 1
+}
+
+start_cloudflare_tunnel() {
+  local target_host="$1"
+  local target_port="$2"
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    printf "${C_YELLOW}  cloudflared is not installed.${C_RESET}\n" >&2
+    return 1
+  fi
+
+  local attempt
+  for attempt in 1 2; do
+    if [[ -n "${TUNNEL_LOG:-}" && -f "$TUNNEL_LOG" ]]; then
+      rm -f "$TUNNEL_LOG" 2>/dev/null || true
+    fi
+    TUNNEL_LOG="$(mktemp -t vdt_cf_tunnel.XXXXXX.log)"
+    write_step "Opening Cloudflare Quick Tunnel (attempt ${attempt}/2) to http://${target_host}:${target_port}"
+    cloudflared tunnel --url "http://${target_host}:${target_port}" </dev/null >"$TUNNEL_LOG" 2>&1 &
+    TUNNEL_PID=$!
+
+    local url=""
+    local deadline=$(( $(date +%s) + 20 ))
+    while (( $(date +%s) < deadline )); do
+      if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+        break
+      fi
+      url="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$TUNNEL_LOG" 2>/dev/null | head -n 1 || true)"
+      if [[ -n "$url" ]]; then
+        break
+      fi
+      sleep 0.5
+    done
+
+    if [[ -z "$url" ]]; then
+      printf "${C_YELLOW}  cloudflared did not return a URL on attempt %d.${C_RESET}\n" "$attempt" >&2
+      kill "$TUNNEL_PID" 2>/dev/null || true
+      TUNNEL_PID=""
+      continue
+    fi
+
+    local host="${url#https://}"
+    echo "  Waiting 15s for Cloudflare DNS to publish ${host} (avoids 60s NXDOMAIN cache) ..."
+    sleep 15
+    local dns_ready=0
+    local dns_deadline=$(( $(date +%s) + 120 ))
+    while (( $(date +%s) < dns_deadline )); do
+      if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+        break
+      fi
+      if check_doh_dns_ready "$host"; then
+        dns_ready=1
+        break
+      fi
+      sleep 3
+    done
+
+    if [[ "$dns_ready" -eq 1 ]]; then
+      echo "  DNS ready; verifying HTTP 200 on ${url} ..."
+      local http_deadline=$(( $(date +%s) + 20 ))
+      while (( $(date +%s) < http_deadline )); do
+        if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+          break
+        fi
+        if check_public_url_http200 "$url"; then
+          TUNNEL_URL="$url"
+          ACTIVE_TUNNEL_PROVIDER="Cloudflare Quick Tunnel"
+          return 0
+        fi
+        sleep 2
+      done
+    else
+      printf "${C_YELLOW}  Cloudflare DNS did not propagate for %s within 120s.${C_RESET}\n" "$host" >&2
+    fi
+
+    kill "$TUNNEL_PID" 2>/dev/null || true
+    TUNNEL_PID=""
+  done
+
+  return 1
+}
 
 if [[ "$LIST_RUNS" -eq 1 ]]; then
   "$VENV_PY" "$SRC/run_setup.py" --list-runs
@@ -352,16 +608,58 @@ if [[ "$GUI" -eq 1 ]]; then
     [[ -n "$GUI_PORT" ]]     && gui_args+=(--port "$GUI_PORT")
 
     if [[ "$TUNNEL" -eq 1 ]]; then
-      if ! command -v cloudflared >/dev/null 2>&1; then
-        printf "${C_RED}Error: --tunnel requested, but cloudflared is not installed.${C_RESET}\n" >&2
-        exit 1
-      fi
+      local_provider=""
+      case "$TUNNEL_PROVIDER" in
+        auto)                       local_provider="auto" ;;
+        pinggy)                     local_provider="pinggy" ;;
+        ssh|localhost.run|lhr)      local_provider="ssh" ;;
+        cloudflare|cloudflared|cf)  local_provider="cloudflare" ;;
+        *)
+          printf "${C_RED}Error: unknown --tunnel provider '%s'. Use auto, pinggy, cloudflare, or localhost.run.${C_RESET}\n" "$TUNNEL_PROVIDER" >&2
+          exit 1
+          ;;
+      esac
+
       effective_port="${GUI_PORT:-8000}"
+      tunnel_target_host="127.0.0.1"
+      if [[ -n "$GUI_HOST" && "$GUI_HOST" != "0.0.0.0" && "$GUI_HOST" != "::" ]]; then
+        tunnel_target_host="$GUI_HOST"
+      fi
+
       "$VENV_PY" "${gui_args[@]}" &
       GUI_PID=$!
-      write_step "Opening Cloudflare Quick Tunnel to http://localhost:${effective_port}"
-      cloudflared tunnel --url "http://localhost:${effective_port}" &
-      TUNNEL_PID=$!
+
+      wait_for_local_gui "$tunnel_target_host" "$effective_port" "$GUI_PID"
+
+      TUNNEL_URL=""
+      ACTIVE_TUNNEL_PROVIDER=""
+      if [[ "$local_provider" == "pinggy" ]]; then
+        start_pinggy_tunnel "$tunnel_target_host" "$effective_port" || true
+      elif [[ "$local_provider" == "ssh" ]]; then
+        start_ssh_tunnel "$tunnel_target_host" "$effective_port" || true
+      elif [[ "$local_provider" == "cloudflare" ]]; then
+        start_cloudflare_tunnel "$tunnel_target_host" "$effective_port" || true
+      else
+        if ! start_pinggy_tunnel "$tunnel_target_host" "$effective_port"; then
+          printf "${C_YELLOW}  Falling back to Cloudflare Quick Tunnel...${C_RESET}\n"
+          if ! start_cloudflare_tunnel "$tunnel_target_host" "$effective_port"; then
+            printf "${C_YELLOW}  Falling back to localhost.run SSH tunnel...${C_RESET}\n"
+            start_ssh_tunnel "$tunnel_target_host" "$effective_port" || true
+          fi
+        fi
+      fi
+
+      if [[ -z "$TUNNEL_URL" ]]; then
+        printf "${C_RED}Error: failed to establish a verified public tunnel.${C_RESET}\n" >&2
+        exit 1
+      fi
+
+      printf "\n${C_GREEN}========================================================================${C_RESET}\n"
+      printf "${C_GREEN}  Public GUI URL (verified HTTP 200): %s${C_RESET}\n" "$TUNNEL_URL"
+      printf "${C_GREEN}  Local  GUI URL:                     http://%s:%s${C_RESET}\n" "$tunnel_target_host" "$effective_port"
+      printf "${C_GREEN}  Tunnel Provider:                    %s${C_RESET}\n" "$ACTIVE_TUNNEL_PROVIDER"
+      printf "${C_GREEN}========================================================================${C_RESET}\n\n"
+
       wait "$GUI_PID"
     else
       "$VENV_PY" "${gui_args[@]}"

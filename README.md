@@ -45,6 +45,20 @@ vienna_digital_twin/
 
 ## Google Colab
 
+For a cloned checkout, run these cells from the repository root after setup.
+
+```python
+from google.colab import drive
+drive.mount('/content/drive')
+!bash run.sh --all --save-results
+```
+
+The runner saves a dated ZIP after simulation, validation and calibration, before tests. Each snapshot includes available reports, metrics, plots and YAML settings across all local runs. Raw data, ray caches, grids and Parquet files stay local. These snapshots preserve reports only.
+
+Run `!bash run.sh --save-results` to export existing results without repeating the simulation. With `--gui --save-results`, the runner saves on normal exit or a handled interrupt. Save manually before disconnecting because a runtime reset may skip cleanup. The default destination is `My Drive/Telecom-Digital-Twin/results`. Set `VDT_RESULTS_DIR` to choose another directory.
+
+### Alternative packaged notebook
+
 1. Use `outputs/colab/Telecom-Digital-Twin.zip`. If missing, run `python pack_colab.py` locally with the project dependencies and the five uncompressed inputs listed below.
 2. In [Google Colab](https://colab.research.google.com/), upload [Telecom-Digital-Twin.ipynb](Telecom-Digital-Twin.ipynb) and save a copy in Drive.
 3. Select a GPU under **Runtime → Change runtime type**, choose **Runtime → Run all**, and approve the Drive mount. On first use, select the ZIP when prompted or place it at the top level of My Drive beforehand. Use a trusted ZIP because the project code runs with access to Drive.

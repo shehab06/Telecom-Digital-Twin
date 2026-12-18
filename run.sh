@@ -57,6 +57,7 @@ Pipeline / Action Flags (both --kebab-case and -PascalCase are accepted):
   --calibrate, -Calibrate      Run mentor-bounded calibration -> outputs/calibrated/
   --all, -All                  Run Prepare, BuildScene, Test, Simulate, Validate, Calibrate
   --gui, -Gui                  Launch interactive 3D & What-If GUI server
+  --save-results               Save dated report ZIPs to mounted Colab Drive or VDT_RESULTS_DIR
   --list-runs, -ListRuns       List default and all named experiment runs
 
 Run & Study Area Options:
@@ -93,6 +94,7 @@ SIMULATE=0
 VALIDATE=0
 CALIBRATE=0
 GUI=0
+SAVE_RESULTS=0
 ALL=0
 LIST_RUNS=0
 TUNNEL=0
@@ -142,6 +144,7 @@ while [[ $# -gt 0 ]]; do
     --calibrate|-Calibrate)     CALIBRATE=1; shift ;;
     --gui|-Gui)                 GUI=1; shift ;;
     --all|-All)                 ALL=1; shift ;;
+    --save-results)              SAVE_RESULTS=1; shift ;;
     --list-runs|-ListRuns)      LIST_RUNS=1; shift ;;
     --tunnel|-Tunnel)
       TUNNEL=1
@@ -248,6 +251,13 @@ invoke_py_step() {
   printf "${C_GRAY}    finished in %s s${C_RESET}\n" "$elapsed"
 }
 
+save_results() {
+  if [[ "$SAVE_RESULTS" -eq 1 ]]; then
+    python3 "$SRC/save_results.py" "$1"
+  fi
+}
+
+save_results check
 initialize_venv
 
 export PYTHONIOENCODING="utf-8"
@@ -255,7 +265,9 @@ export PYTHONUNBUFFERED="1"
 export VDT_RUN_NAME=""
 export VDT_CONFIG=""
 
+GUI_STARTED=0
 cleanup() {
+  local rc=$?
   unset VDT_RUN_NAME VDT_CONFIG || true
   if [[ -n "${GUI_PID:-}" ]] && kill -0 "$GUI_PID" 2>/dev/null; then
     kill "$GUI_PID" 2>/dev/null || true
@@ -265,6 +277,9 @@ cleanup() {
   fi
   if [[ -n "${TUNNEL_LOG:-}" && -f "$TUNNEL_LOG" ]]; then
     rm -f "$TUNNEL_LOG" 2>/dev/null || true
+  fi
+  if [[ "$GUI_STARTED" -eq 1 && "$SAVE_RESULTS" -eq 1 ]]; then
+    save_results gui || { [[ "$rc" -ne 0 ]] || exit 1; }
   fi
 }
 trap 'exit 130' INT
@@ -576,14 +591,17 @@ fi
 
 if [[ "$RUN_SIMULATE" -eq 1 ]]; then
   invoke_py_step "Running multi-band baseline simulation (simulator.py)" "simulator.py"
+  save_results simulation
 fi
 
 if [[ "$RUN_VALIDATE" -eq 1 ]]; then
   invoke_py_step "Validating baseline against measurements (validate.py)" "validate.py"
+  save_results validation
 fi
 
 if [[ "$RUN_CALIBRATE" -eq 1 ]]; then
   invoke_py_step "Running bounded calibration (calibrate.py)" "calibrate.py"
+  save_results calibration
 fi
 
 if [[ "$RUN_TEST" -eq 1 ]]; then
@@ -595,12 +613,17 @@ if [[ "$RUN_TEST" -eq 1 ]]; then
   fi
 fi
 
+if [[ "$SAVE_RESULTS" -eq 1 && "$GUI" -eq 0 && "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+  save_results manual
+fi
+
 if [[ "$GUI" -eq 1 ]]; then
   app_path="$SRC/app.py"
   if [[ ! -f "$app_path" ]]; then
     printf "\n${C_YELLOW}[Skip] app.py is not implemented yet (Interactive GUI).${C_RESET}\n"
   else
     write_step "Starting Interactive 3D & What-If GUI"
+    GUI_STARTED=1
     gui_args=("$app_path")
     [[ -n "$VDT_RUN_NAME" ]] && gui_args+=(--run-name "$VDT_RUN_NAME")
     [[ -n "$VDT_CONFIG" ]]   && gui_args+=(--config "$VDT_CONFIG")
@@ -667,7 +690,7 @@ if [[ "$GUI" -eq 1 ]]; then
   fi
 fi
 
-if [[ "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+if [[ "$SAVE_RESULTS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
       "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 && "$GUI" -eq 0 ]]; then
   printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --list-runs, or --gui.${C_RESET}\n"
 fi

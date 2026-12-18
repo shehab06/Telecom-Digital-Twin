@@ -65,11 +65,13 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 ## Configuration, Runners & Plans
 
+- Colab persistence: `run.sh --save-results` → `src/save_results.py` — `destination` L14, `files` L25, `export` L39.
+
 - **Colab:** `pack_colab.py` — `find_input()` L14 | `main()` L24 creates the one-time upload. `Telecom-Digital-Twin.ipynb` cells `mount`, `dataset` and `export` reuse inputs and save reports in Google Drive. See [Google Colab](README.md#google-colab).
 
 - **Configs:** `config/default.yaml` (Westbahnhof 4 km sim / 2 km eval, 4 LTE EARFCNs, Sionna RT, mentor bounds) | `config/test1.yaml` (experiment config) | `requirements.txt`
 - **Runners:** `run.sh` (Linux bash runner) | `run.ps1` (Windows PowerShell runner) | `setup.sh` (Colab/Linux environment, uv, dataset download, cloudflared)
-- **`README.md` (97 lines)** — Overview `L1`, Directory Layout `L15`, Colab `L46`, PowerShell `L55`, Named Runs `L76`, Verified Accuracy Table `L90`.
+- **`README.md` (111 lines)** — Overview `L1`, Directory Layout `L15`, Colab `L46`, PowerShell `L69`, Named Runs `L90`, Verified Accuracy Table `L104`.
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.

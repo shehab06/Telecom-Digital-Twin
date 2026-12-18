@@ -19,3 +19,10 @@ data/raw/**/*.tif
 data/raw/**/*.npy
 data/raw/**/*.parquet
 data/raw/**/*.xlsx
+
+# Local Graphify extraction cache and dated rebuilds
+/graphify-out/cache/
+/graphify-out/20??-??-??/
+
+# Generated per-run reports (curated summaries stay tracked)
+/results/*/runs/

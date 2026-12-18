@@ -1,0 +1,20 @@
+{
+  "source": "Phase 1 audit",
+  "region": {
+    "guard_tx": 131,
+    "matched": 2587,
+    "eligible": 2583,
+    "by_band": {
+      "6250": 859,
+      "1871": 636,
+      "1700": 584,
+      "2850": 504
+    }
+  },
+  "tables": [
+    "results"
+  ],
+  "title": "Validation \u00b7 Phase 1 audit",
+  "context": "The 150 m split has 37 validation clusters. With a 50 m road buffer, 161 validation tiles remain. The independent region has 2,583 eligible observations. No new split was approved.",
+  "note": "Counts describe data availability. A blocked or underpowered partition needs review before use."
+}

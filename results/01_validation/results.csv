@@ -1,0 +1,10 @@
+strategy,block_m,buffer_m,status,adequacy,fit_rows,val_rows,val_tiles,groups,holdout_rows,reason
+spatial_block,100,0.0,OK,,18320,4243,811,69,10334,
+road_segment,100,50.0,OK,UNDERPOWERED,18320,438,103,37,10334,"val:earfcn=2850:tiles=17,corridors=18"
+road_segment,100,100.0,OK,UNDERPOWERED,18320,53,15,8,10334,"val:earfcn=6250:tiles=4,corridors=3, val:earfcn=1700:tiles=9,corridors=6, val:earfcn=1871:tiles=7,corridors=6, val:earfcn=2850:tiles=3,corridors=3"
+spatial_block,150,0.0,OK,,17622,4941,905,37,10334,
+road_segment,150,50.0,OK,ADEQUATE,17622,690,161,50,10334,
+road_segment,150,100.0,BLOCKED,UNDERPOWERED,17622,6,4,3,10334,"empty_carrier_in_val:2850, val:earfcn=6250:tiles=1,corridors=1, val:earfcn=1700:tiles=1,corridors=1, val:earfcn=1871:tiles=2,corridors=2"
+spatial_block,200,0.0,OK,LOW CLUSTERS,16610,5953,976,19,10334,
+road_segment,200,50.0,OK,ADEQUATE,16610,1220,261,66,10334,
+road_segment,200,100.0,OK,UNDERPOWERED,16610,363,77,22,10334,"val:earfcn=2850:tiles=8,corridors=7"

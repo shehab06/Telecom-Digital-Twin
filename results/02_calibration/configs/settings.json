@@ -1,0 +1,13 @@
+{
+  "source": "testnew",
+  "revision": "96af216",
+  "split": "e2de3ab6c2a5a9f2d5e92f1a53160814451c696e01a90979450079411bf8fdf2",
+  "cells": "46b75d320f5a9fa868bb7015099da883fd03af7ec239bf319eab1d21f1d9a6b2",
+  "tables": [
+    "results",
+    "offsets"
+  ],
+  "title": "Calibration \u00b7 testnew",
+  "context": "The 8.88 dB figure applies only to EARFCN 6250 with 4 dB extra loss on fit rows.",
+  "note": "Fit rows only. Extra loss is hypothetical. MAE uses the fixed valid rows before the extra loss."
+}

@@ -1,0 +1,36 @@
+{
+  "source": "testnew",
+  "revision": "96af216",
+  "split": "e2de3ab6c2a5a9f2d5e92f1a53160814451c696e01a90979450079411bf8fdf2",
+  "cells": "46b75d320f5a9fa868bb7015099da883fd03af7ec239bf319eab1d21f1d9a6b2",
+  "stage": "sensitivity",
+  "side": 150,
+  "panel": 2,
+  "batch": 8,
+  "trials": 12,
+  "cost": 0.1,
+  "rho": 0.8,
+  "minutes": 0,
+  "full": false,
+  "probe": {
+    "source": "testnew",
+    "cell": 306709,
+    "observations": 801,
+    "seed": 42,
+    "samples_per_tx": 100000,
+    "max_depth": 3,
+    "steps": [
+      0.01,
+      0.005
+    ]
+  },
+  "tables": [
+    "results",
+    "gradients",
+    "slab",
+    "per_carrier"
+  ],
+  "title": "Materials \u00b7 testnew \u00b7 Fit",
+  "context": "The scattering sweep used eight transmitters. The gradient check used cell 306709 on EARFCN 1871. No full-loss derivative passed with diffraction enabled.",
+  "note": "Exploratory fit diagnostics. A small transmitter panel or one gradient probe cannot establish a material optimum."
+}

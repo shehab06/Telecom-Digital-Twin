@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vienna Operator A Digital Network Twin — 3D &amp; What-If GUI</title>
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 </head>
@@ -507,55 +507,55 @@
 
       <div class="tab-pills studio-nav">
         <button class="tab-btn active" id="studio-standard">Pipeline &amp; Config</button>
-        <button class="tab-btn" id="studio-phase2">Phase 2 Optimization</button>
+        <button class="tab-btn" id="studio-phase2">Run Experiment</button>
+        <button class="tab-btn" id="studio-reports">Results</button>
       </div>
       <div class="modal-body hidden" id="p2-body">
         <form id="p2-form">
           <fieldset id="p2-controls">
-            <label>Prepared run<select id="p2-source" required></select></label>
+            <label id="p2-saved-label" class="hidden">Load previous settings<select id="p2-saved"></select></label>
             <label>Experiment<select id="p2-stage">
-              <option value="pilot">Pilot · Compare two depths</option>
-              <option value="fit">Fit transmitters &amp; diagnose bias</option>
-              <option value="sensitivity">Scattering sensitivity</option>
-              <option value="factorial">Factorial sweep</option>
-              <option value="matrix">Multi-fidelity search</option>
-              <option value="tpe">Bayesian search · TPE</option>
-              <option value="gradient">Material gradient probe</option>
+              <option value="validation">Validation</option>
+              <option value="calibration">Calibration</option>
+              <option value="solver">Solver</option>
+              <option value="materials">Materials</option>
             </select></label>
-            <p id="p2-help" class="modal-sub"></p>
-            <label data-stages="factorial matrix">Profile set<select id="p2-set">
-              <option value="standard">56 recommended</option>
+            <label>Prepared run<select id="p2-source" required></select></label>
+            <label data-stages="solver">Solver task<select id="p2-method">
+              <option value="search">Search and validate</option>
+              <option value="sweep">Sweep on fit rows</option>
+            </select></label>
+            <label data-stages="materials">Material check<select id="p2-material">
+              <option value="scattering">Scattering sensitivity</option>
+              <option value="gradient">Gradient and ground thickness</option>
+            </select></label>
+            <label data-stages="search sweep">Profile set<select id="p2-set">
+              <option value="standard">56 standard</option>
               <option value="full">188 including diagnostics</option>
               <option value="custom">Choose profiles</option>
             </select></label>
             <label id="p2-pick">Profiles · Ctrl or Shift for multiple<select id="p2-profiles" multiple size="6"></select></label>
             <div class="p2-grid">
               <label>Inner blocks (m)<select id="p2-side"><option>100</option><option selected>150</option><option>200</option></select></label>
-              <label data-stages="pilot sensitivity factorial matrix tpe">Batch size<input id="p2-batch" type="number" min="1" max="96" value="8" required></label>
-              <label data-stages="pilot sensitivity matrix tpe">TX per carrier<input id="p2-panel" type="number" min="1" max="64" value="2" required></label>
-              <label data-stages="pilot sensitivity factorial matrix tpe">Minutes · 0 unlimited<input id="p2-minutes" type="number" min="0" max="1440" value="60" required></label>
-              <label data-stages="tpe">Trial limit<input id="p2-trials" type="number" min="1" max="48" value="12" required></label>
-              <label data-stages="matrix tpe">Minimum rank correlation<input id="p2-rho" type="number" min="0.01" max="1" step="0.01" value="0.8" required></label>
-              <label data-stages="matrix tpe">Runtime weight<input id="p2-cost" type="number" min="0" max="100" step="0.01" value="0.1" required></label>
+              <label data-stages="scattering sweep search">Batch size<input id="p2-batch" type="number" min="1" max="96" value="8" required></label>
+              <label data-stages="scattering search">TX per carrier<input id="p2-panel" type="number" min="1" max="64" value="2" required></label>
+              <label data-stages="scattering sweep search">Minutes · 0 unlimited<input id="p2-minutes" type="number" step="any" min="0" max="1440" value="60" required></label>
+              <label data-stages="search">Minimum rank correlation<input id="p2-rho" type="number" min="0.01" max="1" step="0.01" value="0.8" required></label>
+              <label data-stages="search">Runtime weight<input id="p2-cost" type="number" min="0" max="100" step="0.01" value="0.1" required></label>
             </div>
           </fieldset>
-          <p class="modal-sub">Uses the saved snapshot. The first run fits transmitters before the timer starts. Time limits apply between profiles. Resume reuses completed carrier traces.</p>
-          <div class="btn-row"><button class="primary" id="p2-start">Run Phase 2</button>
+          <div class="btn-row"><button class="primary" id="p2-start" disabled>Run experiment</button>
           <button type="button" id="p2-pause" class="hidden">Pause</button>
           <button type="button" id="p2-stop" class="danger" disabled>Stop</button>
           <button type="button" id="p2-resume" class="hidden">Resume</button></div>
         </form>
         <div class="studio-col">
+          <p id="p2-help" class="modal-sub"></p>
           <div class="job-stage" id="p2-status" role="status"></div>
           <pre class="job-log hidden" id="p2-log"></pre>
-          <div class="studio-bar"><label>Saved results<select id="p2-study"></select></label>
-            <button id="p2-refresh">Refresh</button></div>
-          <div class="modal-sub" id="p2-summary"></div>
-          <div class="p2-scroll"><table class="mini" id="p2-table"></table></div>
-          <div class="btn-row"><button id="p2-apply" class="accent-btn hidden">Open selected solver in YAML editor</button>
-          <button id="p2-restore" class="hidden">Load study settings</button></div>
         </div>
       </div>
+      <div class="modal-body hidden" id="experiment-results"></div>
       <div class="modal-body studio-grid" id="studio-standard-body">
         <!-- LEFT: CONFIG EDITOR -->
         <div class="studio-col">
@@ -833,6 +833,7 @@
   </div>
 
   <script src="/static/app.js?v=10"></script>
-  <script src="/static/phase2.js?v=2"></script>
+  <script src="/static/experiment-results.js?v=1"></script>
+  <script src="/static/phase2.js?v=3"></script>
 </body>
 </html>

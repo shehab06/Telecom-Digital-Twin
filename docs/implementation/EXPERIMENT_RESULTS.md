@@ -1,6 +1,6 @@
 # Experiment Results Ledger
 
-*No simulation or calibration experiments have been executed yet (Phase 0).*
+[Browse the experiment reports](../../results/SUMMARY.md) for the Phase 1 split audits and historical Phase 2 GPU studies. Reference A remains in use. C_111100 failed review. The following Phase 0 values have separate provenance.
 
 ## Historical Unreproduced Reference Values (From `README.md` — Reference Only)
 

@@ -2,6 +2,8 @@
 
 Standalone ray-tracing digital network twin of a **2 km × 2 km** urban window centered on **Wien Westbahnhof (`eNB 416`)** with a **4 km × 4 km** guard-band simulation domain, built on **NVIDIA Sionna RT 2.2.0** and validated against real LTE scanner and phone drive-test logs.
 
+[Experiment results](results/SUMMARY.md) · [Run an experiment](docs/implementation/PHASE_2.md) · [Browse reports without a GPU](results/SUMMARY.md#open-the-viewer)
+
 ## Key Engineering Features
 - **True 3D Terrain + Cleaned Buildings:** Triangulated `GLM` terrain relief (`9.1–100.2 m`, `EPSG:31287`) with within-contour 90th-percentile `BKM` building extrusions (`2,244` footprints) and `0` trapped transmitters.
 - **Terrain-Following Measurement Surface:** `200 × 200` (`10 m` resolution) `MeshRadioMap` positioned strictly `1.5 m` above local street terrain.
@@ -32,6 +34,7 @@ vienna_digital_twin/
 │   └── app.py                  # FastAPI backend for the 3D & What-If GUI
 ├── web/                        # Static Three.js 3D WebGL + What-If control UI
 ├── tests/                      # Physics, What-If & GUI API pytest suites
+├── results/                    # Curated reports, tables, plots and historical evidence
 ├── outputs/
 │   ├── baseline/               # Raw baseline grids, metrics & plots
 │   ├── calibrated/             # Mentor-calibrated grids, offsets, reports & plots

@@ -22,7 +22,7 @@ def find_input(expected: Path) -> Path:
 
 
 def main():
-    cfg = load_config(config_path=ROOT / "config/phase2_fit_earfcn6250_mae8_88.yaml", run_name="default")
+    cfg = load_config(config_path=ROOT / "config/default.yaml", run_name="default")
     paths = cfg["paths"]
     for key in ("raw_bkm_tif", "raw_glm_tif"):
         paths[key] = find_input(paths[key])
@@ -39,6 +39,10 @@ def main():
                             "config/default.yaml", "requirements.txt", "setup.sh", "run.sh"):
                 for path in sorted(ROOT.glob(pattern)):
                     bundle.writestr(path.relative_to(ROOT).as_posix(), path.read_bytes().replace(b"\r\n", b"\n"))
+            # Include the small curated reports, never a local run or simulation cache.
+            for path in sorted((ROOT / "results").rglob("*")):
+                if path.is_file() and "runs" not in path.relative_to(ROOT).parts:
+                    bundle.write(path, path.relative_to(ROOT))
             for key in ("raw_cell_info_xlsx", "raw_scanner_parquet", "raw_phone_parquet"):
                 bundle.write(find_input(paths[key]), paths[key].relative_to(ROOT))
             for path in crop.iterdir():

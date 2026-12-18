@@ -1,0 +1,3 @@
+# Keep run caches out of the project knowledge graph.
+outputs/**
+results/*/runs/**

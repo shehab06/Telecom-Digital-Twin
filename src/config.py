@@ -172,6 +172,8 @@ def _summarize_run_dir(run_name: str, run_dir: Path, cfg_file: Path) -> dict[str
         "has_baseline": has_base,
         "has_calibrated": has_cal,
         "has_custom_scene": (run_dir / "scene" / "scene.xml").exists(),
+        "audit_ready": run_name != "default" and (run_dir / "config_snapshot.yaml").is_file()
+                       and (run_dir / "processed/opA_scanner_4km.parquet").is_file(),
         "phase2_ready": run_name != "default" and all((run_dir / p).is_file() for p in PHASE2_INPUTS),
         "baseline_mae_db": _read_mae(base_dir) if has_base else None,
         "calibrated_mae_db": _read_mae(cal_dir) if has_cal else None,

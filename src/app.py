@@ -53,7 +53,7 @@ from src.config import (
     save_config_snapshot,
 )
 from src.kpi_engine import compute_composite_kpis, load_simulation_cache, local_xy_to_grid_rc
-from src.experiments.phase2_gui import PROFILES, Phase2Request, reports
+from src.experiments.phase2_gui import Phase2Request, report_routes
 from src.prepare_data import sample_raster_local
 from src.rf_model import earfcn_to_band_info
 from src.run_setup import configure_named_run
@@ -1301,19 +1301,14 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/phase2")
-    def get_phase2(source: str | None = None, study: str = "") -> dict[str, Any]:
-        try:
-            return _sanitize_json(reports(source, study)) if source else {"profiles": PROFILES}
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    app.include_router(report_routes)
 
     @app.post("/api/phase2")
     def post_phase2(req: Phase2Request) -> dict[str, Any]:
         try:
             name, snapshot, cmd = req.command()
             return state._launch_stages_job(name, str(snapshot), name,
-                                            [("Phase 2 / " + req.stage, cmd)], phase2=req)
+                                            [("Experiment / " + req.stage, cmd)], phase2=req)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1322,7 +1317,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         with state.job_lock:
             job = state.area_job
             if (job["status"] != "running" or not state.pause_file
-                    or job["phase2"]["stage"] in ("gradient", "fit")):
+                    or job["phase2"]["stage"] in ("validation", "calibration") or job["phase2"]["gradient"]):
                 raise HTTPException(409, "No active solver sweep to pause.")
             state.pause_file.parent.mkdir(parents=True, exist_ok=True)
             state.pause_file.touch()

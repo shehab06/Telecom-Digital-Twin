@@ -7,12 +7,11 @@ import threading
 from contextlib import contextmanager
 import time
 
-
 import numpy as np
 import pandas as pd
 
-from src.config import load_config
-from src.experiments import runs
+from src.config import load_config, sanitize_run_name
+from src.experiments import reports, runs
 from src.experiments.development import run_development
 from src.experiments.metrics import build_predictions_table, score, build_support_table
 from src.experiments.solver_matrix import factorial_profiles, ROOT
@@ -20,7 +19,8 @@ from src.experiments.splits import make_splits, make_dev_views, save_split_artif
 
 
 def prepare(source, side):
-    cfg = load_config(run_name=source)
+    snapshot = ROOT / "outputs" / "runs" / sanitize_run_name(source) / "config_snapshot.yaml"
+    cfg = load_config(snapshot, run_name=source, write_processed=True, write_scene=True)
     if not cfg.get("run_name") or cfg["run_name"] != source:
         raise ValueError("Use the exact name of a prepared run")
     paths = cfg["paths"]
@@ -37,7 +37,7 @@ def prepare(source, side):
     print(out, len(fit), "fit before eligibility filters,", len(val), "validation before filters", flush=True)
     frozen = out / "frozen_cells.parquet"
     marker = out / "fit.json"
-    if not marker.exists():
+    if not marker.exists() or not frozen.exists():
         run_development(cfg, fit, digest, out_dir=out)
         runs.atomic_write_json(marker, dict(split=digest, cells=runs.sha256_file(frozen)))
     if json.loads(marker.read_text()) != dict(split=digest, cells=runs.sha256_file(frozen)):
@@ -236,14 +236,14 @@ def search(data, args):
                 if args.full or group != "extended"}
     if args.profiles:
         profiles = {name: profiles[name] for name in args.profiles}
-    options = {k: v for k, v in vars(args).items() if k != "profiles" or v}
+    options = vars(args)
     dest = out / runs.sha256_json(options)[:12]
     dest.mkdir(exist_ok=True)
     runs.atomic_write_json(dest / "settings.json", options)
     print("Study", dest, flush=True)
     # Preserve previous attempts, including failures, on resumed invocations.
     ledger_path = dest / "solver_matrix.csv"
-    ledger = pd.read_csv(ledger_path).to_dict("records") if ledger_path.exists() else []
+    ledger = pd.read_csv(ledger_path).to_dict("records") if ledger_path.exists() and ledger_path.stat().st_size > 1 else []
     started = time.monotonic()
     class BudgetExpired(TimeoutError):
         pass
@@ -267,13 +267,10 @@ def search(data, args):
                                subset="val" if validation else "fit", error=str(e), **(scene or {})))
             raise
         finally:
-            runs.atomic_write_text(dest / "solver_matrix.csv", pd.DataFrame(ledger).to_csv(index=False))
+            if ledger:
+                runs.atomic_write_text(ledger_path, pd.DataFrame(ledger).to_csv(index=False))
 
-    if args.stage == "pilot":
-        for name in "AB":
-            run(name, 500_000)
-        return
-    if args.stage == "sensitivity":
+    if args.stage == "materials":
         run("A", 500_000)
         for key, levels in [("building_scattering_coefficient", [.1, .25, .6, .8]),
                             ("ground_scattering_coefficient", [.1, .2, .4])]:
@@ -281,7 +278,7 @@ def search(data, args):
                 run("A", 500_000, scene={key: level})
         return
 
-    if args.stage == "factorial":
+    if args.sweep:
         for name in profiles:
             try:
                 run(name)
@@ -326,33 +323,9 @@ def search(data, args):
     # If no proxy passes, evaluate all settings at their actual ray counts.
     eligible = [n for n in profiles if profiles[n]["los"] and profiles[n]["specular_reflection"]]
     pool = [n for n in profiles if not proxy or n[0] in "AB"]
-    if args.stage == "tpe":
-        import optuna
-        study = optuna.create_study(sampler=optuna.samplers.TPESampler(seed=42, n_startup_trials=5))
-        pool = [n for n in pool if n in eligible]
     values = {}
     ref = run("A", proxy)[0]
-    seen = set()
-    for i in range(len(pool) if args.stage == "matrix" else args.trials * 20):
-        if args.stage == "matrix":
-            name = pool[i]
-        else:
-            if len(seen) >= min(args.trials, len(pool)):
-                break
-            trial = study.ask()
-            samples = 2_000_000 if proxy else trial.suggest_categorical("rays", [2_000_000, 3_000_000])
-            depth = trial.suggest_categorical("depth", [3, 5])
-            diffuse = trial.suggest_categorical("diffuse", [True, False])
-            refract = trial.suggest_categorical("refract", [True, False])
-            diff = trial.suggest_categorical("diffraction_mode", [0, 1, 2])
-            name = next(n for n in pool if profiles[n] == dict(
-                samples_per_tx=samples, max_depth=depth, los=True, specular_reflection=True,
-                diffuse_reflection=diffuse, refraction=refract,
-                diffraction=diff > 0, edge_diffraction=diff == 2))
-            if name in seen:
-                study.tell(trial, state=optuna.trial.TrialState.PRUNED)
-                continue
-        seen.add(name)
+    for name in pool:
         try:
             item, _ = run(name, proxy)
             value = item["loss"] + args.cost * item["seconds"] / ref["seconds"]
@@ -361,13 +334,7 @@ def search(data, args):
         except BudgetExpired:
             raise
         except Exception:
-            if args.stage == "tpe":
-                study.tell(trial, state=optuna.trial.TrialState.FAIL)
             continue
-        if args.stage == "tpe":
-            study.tell(trial, value)
-    if args.stage == "tpe":
-        runs.atomic_write_text(dest / "tpe_trials.csv", study.trials_dataframe().to_csv(index=False))
     if not values:
         raise RuntimeError("No eligible profile completed")
     shortlist = set("ABCD")
@@ -392,41 +359,47 @@ def search(data, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source")
-    parser.add_argument("stage", choices=["fit", "pilot", "factorial", "matrix", "tpe", "sensitivity", "gradient"])
-    parser.add_argument("--side", type=int, default=150)
+    parser.add_argument("source", type=sanitize_run_name)
+    parser.add_argument("stage", choices=reports.CATEGORIES)
+    parser.add_argument("--side", type=int, choices=(100, 150, 200), default=150)
     parser.add_argument("--panel", type=int, default=2)
     parser.add_argument("--batch", type=int, default=8)
-    parser.add_argument("--trials", type=int, default=12)
     parser.add_argument("--cost", type=float, default=.1)
     parser.add_argument("--rho", type=float, default=.8)
-    parser.add_argument("--minutes", type=float, default=0, help="Wall clock cap per invocation, checked between profiles")
+    parser.add_argument("--minutes", type=float, default=0, help="Budget between profiles, 0 for unlimited")
     parser.add_argument("--full", action="store_true")
-    parser.add_argument("--profiles", nargs="+", choices=[k for k, _, _ in factorial_profiles()])
+    parser.add_argument("--profiles", nargs="+", metavar="PROFILE", choices=[k for k, _, _ in factorial_profiles()])
+    parser.add_argument("--sweep", action="store_true", help="Evaluate solver profiles on fit rows only")
+    parser.add_argument("--gradient", action="store_true", help="Check material derivatives instead of scattering")
     args = parser.parse_args()
+    if (args.sweep or args.profiles or args.full) and args.stage != "solver":
+        parser.error("Sweep and profile options require solver")
+    if args.gradient and args.stage != "materials":
+        parser.error("--gradient requires materials")
     if args.profiles:
-        if args.stage != "factorial":
-            parser.error("--profiles requires factorial")
-        args.full = True
-    if min(args.panel, args.batch, args.trials) < 1 or not 0 < args.rho <= 1 or args.cost < 0 or args.minutes < 0:
-        parser.error("Invalid panel, batch, trial count, cost or rank threshold")
-    if args.stage == "tpe":
-        from importlib.util import find_spec
-        if find_spec("optuna") is None:
-            parser.error("Install requirements-experiments.txt for TPE")
+        args.sweep = args.full = True
+        args.profiles = list(dict.fromkeys(args.profiles))
+    if (min(args.panel, args.batch) < 1 or not 0 < args.rho <= 1
+            or not 0 <= args.cost < np.inf or not 0 <= args.minutes < np.inf):
+        parser.error("Invalid panel, batch, cost, budget or rank threshold")
+    if args.stage == "validation":
+        reports.audit_run(args.source, args.side)
+        return
     data = prepare(args.source, args.side)
-    bias_report(data)
-    if args.stage == "gradient":
+    out = data[1]
+    if args.stage == "calibration":
+        bias_report(data)
+    elif args.gradient:
         from src.experiments.gradient_probe import probe
         probe(data)
-    elif args.stage != "fit":
+    else:
         try:
             search(data, args)
         except TimeoutError as exc:
             print(str(exc), flush=True)
             raise SystemExit(75) from exc
+    reports.publish_run(out, vars(args))
 
 
 if __name__ == "__main__":
     main()
-

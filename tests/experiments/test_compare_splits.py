@@ -40,7 +40,7 @@ def test_conflicting_gps_fixes_cannot_release_a_holdout_snapshot():
 
 
 def test_calibrated_delta_pairs_by_id_and_only_common_valid_rows():
-    from src.experiments.calibrated_splits import compare
+    from src.experiments.compare_splits import compare
 
     raw = pd.DataFrame(dict(row_id=["a", "b", "c"], cell_id=[1, 2, 3],
                             earfcn=[1700] * 3, measured_dbm=[-90.] * 3,

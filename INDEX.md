@@ -6,8 +6,8 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 ## Core Pipeline (`src/`)
 
-1. **`src/config.py` (204 lines)** — YAML config loader, named-run isolation (`VDT_RUN_NAME`/`VDT_CONFIG`), canonical path resolver.
-   - `PHASE2_INPUTS` `L15` | `sanitize_run_name()` `L24` | `_build_paths()` `L36` | **`load_config()` `L96`** | `save_config_snapshot()` `L133` | `_summarize_run_dir()` `L143` | `list_saved_runs()` `L181` | `ensure_dirs()` `L200`
+1. **`src/config.py` (206 lines)** — YAML config loader, named-run isolation (`VDT_RUN_NAME`/`VDT_CONFIG`), canonical path resolver.
+   - `PHASE2_INPUTS` `L15` | `sanitize_run_name()` `L24` | `_build_paths()` `L36` | **`load_config()` `L96`** | `save_config_snapshot()` `L133` | `_summarize_run_dir()` `L143` | `list_saved_runs()` `L183` | `ensure_dirs()` `L202`
 2. **`src/area_crop.py` (375 lines)** — Dynamic windowed GeoTIFF cropping (1 m exact) and city-wide Vienna Operator A overview.
    - `inspect_geotiff_meta()` `L26` | `validate_domain_in_tif_bounds()` `L76` | `crop_geotiff_exact_1m()` `L99` | `crop_area_rasters()` `L178` | `load_active_rasters()` `L233` | `resolve_center_from_enb()` `L252` | `resolve_center_from_latlon()` `L265` | `build_vienna_overview()` `L272`
 3. **`src/prepare_data.py` (440 lines)** — Operator A cell/tower cleaning, scanner/phone projection & filtering, outdoor mask.
@@ -32,16 +32,16 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
     - `draw_sectors()` `L29` | `_overlay_buildings_and_towers()` `L133` | `_finish_map()` `L181` | **`generate_all_plots()` `L201`**
 13. **`src/run_setup.py` (239 lines)** — CLI helper to create named runs, resolve area centers, and freeze YAML snapshots.
     - `_auto_run_name()` `L30` | **`configure_named_run()` `L43`** | `_print_runs_table()` `L162` | `_parse_args()` `L179`
-14. **`src/app.py` (1,530 lines)** — FastAPI server for the interactive 3D WebGL & What-If GUI, pipeline studio, area picker, and results dashboard.
+14. **`src/app.py` (1,573 lines)** — FastAPI server for the interactive 3D WebGL & What-If GUI, pipeline studio, area picker, and results dashboard.
     - Helpers & rasterization: `_sanitize_json()` `L137` | `_collect_run_metrics_entry()` `L209` | `_build_measured_grids()` `L303` | `build_web_geometry()` `L368` | `render_heatmap_png()` `L418`
     - Pydantic models: `EditItem` `L470` | `ScenarioRequest` `L493` | `RunAreaRequest` `L507` | `SaveConfigRequest` `L517` | `RunPipelineRequest` `L523` | `ExportRequest` `L531`
-    - State & App: **`class AppState` `L535`** (`switch_base`, `switch_run`, `get_measured_grids`, `get_source_kpis`, `build_state_payload`, `compute_comparison`) | **`create_app()` `L1138`** | `_parse_args()` `L1511`
+    - State & App: **`class AppState` `L535`** (`switch_base`, `switch_run`, `get_measured_grids`, `get_source_kpis`, `build_state_payload`, `compute_comparison`) | **`create_app()` `L1158`** | `_parse_args()` `L1554`
 
 ---
 
 ## Frontend (`web/`)
 
-- **`web/index.html` (786 lines)** — Interactive 3D viewport shell, What-If sidebar, KPI telemetry panel, and 3 modals (Area Picker, Pipeline & Config Studio, Results Dashboard).
+- **`web/index.html` (839 lines)** — Interactive 3D viewport shell, What-If sidebar, KPI telemetry panel, and 3 modals (Area Picker, Pipeline & Config Studio, Results Dashboard).
 - **`web/app.js` (2,969 lines)** — Three.js 3D WebGL client & UI controller:
   - Three.js scene & camera: `initThree()` `L206` | `buildGeometryMeshes()` `L272` | `rebuildNetworkActors()` `L348` | `handleSceneClick()` `L598` | `animateCameraTo()` `L678`
   - Heatmaps & comparison: `getActiveHeatmapStyle()` `L792` | `refreshHeatmap()` `L928` | `refreshComparison()` `L967`
@@ -50,7 +50,7 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
   - Results Dashboard modal: `renderResultsLeaderboard()` `L1966` | `renderResultsErrorTab()` `L2013` | `renderResultsKpisTab()` `L2131` | `openResultsModal()` `L2274`
   - Vienna Area Picker modal: `openAreaModal()` `L2290` | `drawViennaMap()` `L2441` | `startAreaJob()` `L2591` | `pollAreaJob()` `L2632`
   - Event wiring & startup: **`bindEvents()` `L2665`** | **`bootstrap()` `L2945`**
-- **`web/styles.css` (993 lines)** — Dark-mode layout, sidebars, KPI cards, and modal styling.
+- **`web/styles.css` (1,027 lines)** — Dark-mode layout, sidebars, KPI cards, and modal styling.
 
 ---
 
@@ -69,16 +69,17 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 - **Configs:** `config/default.yaml` (Westbahnhof 4 km sim / 2 km eval, 4 LTE EARFCNs, Sionna RT, mentor bounds) | `config/test1.yaml` (experiment config) | `requirements.txt`
 - **Runners:** `run.sh` (Linux bash runner) | `run.ps1` (Windows PowerShell runner) | `setup.sh` (Colab/Linux environment, uv, dataset download, cloudflared)
-- **`README.md` (94 lines)** — Overview `L1`, Directory Layout `L13`, Colab `L43`, PowerShell `L52`, Named Runs `L73`, Verified Accuracy Table `L87`.
+- **`README.md` (97 lines)** — Overview `L1`, Directory Layout `L15`, Colab `L46`, PowerShell `L55`, Named Runs `L76`, Verified Accuracy Table `L90`.
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
 
-## Phase 2 solver experiments
+## Experiments and results
 
-- [Run guide and initial results](docs/implementation/PHASE_2.md) · `src/experiments/phase2.py` — `prepare` L22, `validate` L204, `search` L233, `main` L393 · `src/experiments/gradient_probe.py` — `worker` L31, `probe` L138
-- Studio tab `web/phase2.js` L2 · `web/index.html` L510 · `src/experiments/phase2_gui.py` — `Phase2Request` L16, `reports` L47 · `src/app.py` — `/api/phase2` L1304 · Colab cell `phase2-source`
-
+- [Summary](results/SUMMARY.md) · [Commands](docs/implementation/PHASE_2.md) · [Archive](results/archive/README.md)
+- `src/experiments/phase2.py` — `prepare` L21, `validate` L204, `search` L233, `main` L360 · `src/experiments/gradient_probe.py` — `worker` L31, `probe` L138
+- `src/experiments/reports.py` — `audit_run` L35, `solver_tables` L57, `material_tables` L80, `publish` L205, `publish_run` L237, `publish_comparison` L274, `rebuild_archive` L287 · `tests/experiments/test_reports.py`
+- Studio `web/index.html` L510 and `web/phase2.js` · Results `web/experiment-results.js` and `web/results.html` · `src/experiments/phase2_gui.py` — `Phase2Request` L22, `saved_settings` L64, `catalog` L100, `reports` L121, `view_results` L166 · `src/app.py` routes L1304 · Colab cell `phase2-source`
 - [Solver profiles](docs/implementation/MASTER_PLAN.md#phase-2-solver-profiles) · `src/experiments/solver_matrix.py` — `factorial_profiles` L15 · [Full matrix](docs/implementation/PHASE_2_PROFILES.csv)
 
 ## Phase 1 experiments
@@ -89,5 +90,4 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - `src/experiments/metrics.py` — `compute_smooth_monotonic_loss` `L230` | `build_predictions_table` `L319` | `aggregate_link_tiles` `L622` | `bootstrap_paired_diff` `L754` | `score` `L1472` · `tests/experiments/test_metrics.py`
 - `src/experiments/development.py` — `run_development` `L288` · `tests/experiments/test_development.py`
 - [Phase 1 report](docs/implementation/reviews/phase-1/PHASE_SUMMARY.md) · [Progress](docs/implementation/PROGRESS.md) · [Validation](docs/implementation/VALIDATION_MATRIX.md)
-- Phase 2 raw split comparison: `src/experiments/compare_splits.py` — `local_splits` L63 | `summarize` L83 | `score_area` L91 | `run_baselines` L123 · `tests/experiments/test_compare_splits.py`.
-- Calibrated comparison: `src/experiments/calibrated_splits.py` — `profile_search` L20 | `fit_models` L33 | `compare` L57 | `main` L80. Run `python -m src.experiments.calibrated_splits --simulate` for raw + calibrated validation using `config/phase2_fit_earfcn6250_mae8_88.yaml`. See `outputs/split_comparison/phase2_fit_earfcn6250_mae8_88/calibrated/` for overall and per-carrier MAE.
+- Raw and calibrated split comparison in `src/experiments/compare_splits.py` — `local_splits` L67, `score_area` L95, `run_baselines` L124, `fit_models` L153, `compare` L177, `main` L200 · `tests/experiments/test_compare_splits.py`.

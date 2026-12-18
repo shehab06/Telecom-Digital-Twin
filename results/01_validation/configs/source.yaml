@@ -1,0 +1,8 @@
+# Phase 1 audit inputs summarized from the saved counts and review.
+# This is descriptive metadata, not a simulation preset.
+source: phase1_cpu_audit
+seed: 42
+inner_blocks_m: [100, 150, 200]
+outer_blocks_m: 50
+road_buffers_m: [50, 100]
+candidate_150m_split_hash: 287058a95065b5257502226d9e83f796e597cf8e0aab2ff46a5d6654595532b6

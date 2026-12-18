@@ -1009,3 +1009,19 @@ table.mini th {
 #p2-table td { text-align: right; }
 #p2-table td:first-child { text-align: left; }
 @media (max-width: 800px) { #p2-body { grid-template-columns: minmax(0, 1fr); } }
+
+/* Experiment reports also work without loading the 3D viewer. */
+.reports-page { overflow-y: auto; }
+.reports-page main { max-width: 1280px; margin: 4vh auto; padding: 0 16px; }
+.reports-page #experiment-results { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+#experiment-results { grid-template-columns: minmax(0, 1fr); align-content: start; }
+#experiment-results .studio-bar { flex-wrap: wrap; margin: 0; }
+#experiment-results label { display: grid; gap: 6px; flex: 1 1 150px; min-width: 0; color: var(--muted); }
+#experiment-results label:first-child { flex: 2 1 300px; }
+#experiment-results :is(input,select) { width: 100%; min-width: 0; }
+#p2-summary { line-height: 1.6; }
+#p2-downloads { margin: 0; flex-wrap: wrap; gap: 18px; }
+#p2-downloads a, #p2-figure summary { color: var(--accent); cursor: pointer; }
+#p2-table caption { color: var(--muted); text-align: left; padding: 0 0 6px; }
+#p2-figure img { display: block; width: min(100%, 800px); margin: 12px auto; border-radius: 6px; }
+#p2-body .job-log { max-height: 42vh; }

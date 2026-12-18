@@ -6,7 +6,7 @@ Strategies implemented under one unified column schema
 (`row_id`, `strategy`, `split`, `group_id`, `buffer_m`) and standardized split enum
 `{"fit", "val", "outer_holdout", "buffer_excluded", "external_region"}`:
 
-1. `spatial_block`: Exact legacy 50 m 70/30 `outer_holdout` + seeded 200 m (or 100 m)
+1. `spatial_block`: Exact legacy 50 m 70/30 `outer_holdout` + seeded 150 m (approved `DEC-002`; or 200 m / 100 m)
    exact-multiple inner ~80/20 `fit`/`val` neighborhoods.
 2. `road_segment`: Chronological `(measurement_id, time)` snapshot deduplication,
    stationary GPS jitter suppression (`ds < 5 m`), non-transitive heading-aware corridor
@@ -235,7 +235,7 @@ def make_splits(
     seed: int = 42,
     *,
     source_digest: str = "scanner",
-    inner_block_m: float = 200.0,
+    inner_block_m: float = 150.0,
     val_fraction: float = 0.20,
     outer_block_m: float = 50.0,
 ) -> pd.DataFrame:
@@ -401,7 +401,7 @@ def audit_spatial_splits(
     cluster_warning = (g_val_overall < 30) or (len(low_cluster_earfcns) > 0)
     cluster_rec = (
         "Validation cluster count below threshold (G_val < 30 or G_val_earfcn < 12); "
-        "consider stratified 200 m or 100 m (2x2) inner blocks."
+        "consider 150 m (3x3) or 100 m (2x2) inner blocks."
         if cluster_warning
         else None
     )

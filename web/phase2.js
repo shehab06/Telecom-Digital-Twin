@@ -67,7 +67,7 @@ const phase2Studio = (() => {
     const busy = job.status === "running", own = !!job.phase2;
     el("controls").disabled = busy;
     el("start").disabled = busy || !el("source").value;
-    el("stop").disabled = !busy || !own;
+    el("stop").disabled = !busy || !own || job.error === "Stopping job...";
     show(el("pause"), busy && own && ["solver","materials"].includes(job.phase2.stage) && !job.phase2.gradient);
     el("pause").disabled = !!job.error;
     $("btn-pipe-run").disabled = busy;
@@ -105,7 +105,9 @@ const phase2Studio = (() => {
     } finally { el("resume").disabled = false; }
   }
   function tab(name) {
-    if (name === "phase2" && current && current.status !== "running") {
+    if (name !== "phase2") {
+      close();
+    } else if (current) {
       close();
       poll(generation);
     }

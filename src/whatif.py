@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -211,10 +213,11 @@ def apply_scenario_edits(
     df["delta_mechanical_tilt_deg"] = df["mechanical_tilt_deg"] - base_mt
     df["delta_height_m"] = df["height_m"] - base_h
 
+    az_delta_mod = np.abs(((df["azimuth_deg"].to_numpy() - base_az + 180.0) % 360.0) - 180.0)
     geom_changed = (
         enabled
         & (
-            (np.abs(df["azimuth_deg"].to_numpy() - base_az) > 1e-6)
+            (az_delta_mod > 1e-6)
             | (np.abs(df["total_tilt_deg"].to_numpy() - (base_et + base_mt)) > 1e-6)
             | (np.abs(df["height_m"].to_numpy() - base_h) > 1e-6)
         )
@@ -300,13 +303,22 @@ def _compute_neighbor_impact(
 
 
 def _kill_process_tree(pid: int) -> None:
-    """Terminate a process and all descendants (required for Windows venv Python stub)."""
+    """Terminate a process and all descendants (Windows taskkill / POSIX process group)."""
     if sys.platform == "win32":
         subprocess.run(
             ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
             capture_output=True,
             check=False,
         )
+        return
+    try:
+        pgid = os.getpgid(int(pid))
+        if pgid != os.getpgrp():
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            os.kill(int(pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
 
 
 class WhatIfEngine:
@@ -402,6 +414,7 @@ class WhatIfEngine:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    start_new_session=(sys.platform != "win32"),
                 )
                 try:
                     stdout, stderr = proc.communicate(timeout=180)

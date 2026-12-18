@@ -991,6 +991,7 @@ class AppState:
                             text=True,
                             encoding="utf-8",
                             errors="replace",
+                            start_new_session=(sys.platform != "win32"),
                         )
                         with self.job_lock:
                             self.job_proc = proc
@@ -1065,6 +1066,9 @@ class AppState:
             finally:
                 if pause_file:
                     pause_file.unlink(missing_ok=True)
+                with self.job_lock:
+                    if self.pause_file == pause_file:
+                        self.pause_file = None
 
         t = threading.Thread(target=_worker, name="pipeline-job-runner", daemon=True)
         t.start()
@@ -1307,8 +1311,15 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     def post_phase2(req: Phase2Request) -> dict[str, Any]:
         try:
             name, snapshot, cmd = req.command()
-            return state._launch_stages_job(name, str(snapshot), name,
-                                            [("Experiment / " + req.stage, cmd)], phase2=req)
+            return _sanitize_json(
+                state._launch_stages_job(
+                    name,
+                    str(snapshot),
+                    name,
+                    [("Experiment / " + req.stage, cmd)],
+                    phase2=req,
+                )
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1316,13 +1327,20 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     def pause_phase2() -> dict[str, Any]:
         with state.job_lock:
             job = state.area_job
-            if (job["status"] != "running" or not state.pause_file
-                    or job["phase2"]["stage"] in ("validation", "calibration") or job["phase2"]["gradient"]):
+            p2 = job.get("phase2")
+            if (
+                job["status"] != "running"
+                or state.job_cancelled
+                or not state.pause_file
+                or not p2
+                or p2["stage"] in ("validation", "calibration")
+                or p2["gradient"]
+            ):
                 raise HTTPException(409, "No active solver sweep to pause.")
             state.pause_file.parent.mkdir(parents=True, exist_ok=True)
             state.pause_file.touch()
             job["error"] = "Pausing at the next profile boundary..."
-            return dict(job)
+            return _sanitize_json(dict(job))
 
     @app.post("/api/run_pipeline")
     def post_run_pipeline(req: RunPipelineRequest) -> dict[str, Any]:

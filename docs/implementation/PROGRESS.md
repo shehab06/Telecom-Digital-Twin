@@ -1,15 +1,15 @@
 # Implementation Progress Tracker (Revision 4 — Dual-Axis Code/Fixture vs. GPU Evidence Tracking)
 
 **Phase 1** — Baseline and scientific validation. [CPU evidence and review](reviews/phase-1/PHASE_SUMMARY.md).
-**Phase 2** — [Experiment reports and run guide](PHASE_2.md). The 150 m inner split is experimental pending protocol freeze.
+**Phase 2** — [Experiment reports and run guide](PHASE_2.md). The **`150 m` inner split + `50 m` road buffer** (`DEC-002`) and Phase 2 Studio GUI / protected-path edits (`DEC-013`) were approved by the owner on 2026-12-19.
 
 ## Phase Status Summary
 
 | Phase | Name | Code & Fixture Status | Physical / GPU Evidence Status | Human Approval |
 |---|---|---|---|---|
 | Phase 0 | Project Audit & Implementation Plan | `VERIFIED` (Reviews Complete & Resolved) | `NOT_REQUIRED` | `APPROVED` |
-| Phase 1 | Baseline and scientific validation | `FIXTURE_VERIFIED` | `BLOCKED_BY_BLK-001` for archival replay and physical refit | `AWAITING_HUMAN_APPROVAL` |
-| Phase 2 | Week 1 Sionna RT Calibration & Initial Gradient Probe | Four workflows and report viewer implemented. Scientific corrections pending | Historical refit, solver matrix, paired validation, scattering sweep and single-TX gradient check complete. Promotion blocked. | Implementation requested |
+| Phase 1 | Baseline and scientific validation | `FIXTURE_VERIFIED` (`150 m` + `50 m` buffer approved via `DEC-002`) | `BLOCKED_BY_BLK-001` for archival replay and physical refit | `SPLIT_APPROVED` (GPU replay pending) |
+| Phase 2 | Week 1 Sionna RT Calibration & Initial Gradient Probe | `FIXTURE_VERIFIED` (`test_solver_matrix.py`, `test_gradient_probe.py`, `test_reports.py`; all CPU defects & `P2-10` closed via `DEC-013`) | Historical `testnew` promotion blocked; clean `config/default.yaml` GPU rerun pending (`BLK-001`) | `DEC-013_APPROVED` (GPU rerun pending) |
 | Phase 3 | Physical Input Calibration & Week 1 Freeze | `PENDING` | `PENDING` (`BLK-001`, `BLK-004`) | Not yet requested |
 | Phase 4 | Week 2 RT Screen, Combined Inputs & Materials | `PENDING` | `PENDING` (`BLK-001`, `BLK-004`) | Not yet requested |
 | Phase 5 | Material Optimization Algorithms (6 Optimizers) | `PENDING` | `PENDING` (`BLK-001` smoke) | Not yet requested |
@@ -28,8 +28,8 @@ Physical / GPU Evidence states: `NOT_REQUIRED`, `BLOCKED_BY_BLK-001`, `BLOCKED_B
 | `W1-03` | 1 | Agent 1 | `FIXTURE_VERIFIED` | `NOT_REQUIRED` (CPU + worker) | `src/experiments/runs.py` | `python -m pytest -q tests/experiments/test_runs.py` |
 | `W1-04` | 1 | Agent 2 | `FIXTURE_VERIFIED` | `NOT_REQUIRED` (CPU scoring) | `src/experiments/metrics.py` | `python -m pytest -q tests/experiments/test_metrics.py` |
 | `W1-05` | 1 | Agent 2 | `FIXTURE_VERIFIED` | `BLOCKED_BY_BLK-001` | `src/experiments/development.py` | `python -m pytest -q tests/experiments/test_development.py` |
-| `W1-06` | 2 | Agent 3 | `NEEDS_CORRECTION` | `BLOCKED_BY_BLK-001` | `src/experiments/solver_matrix.py` | `python -m pytest -q tests/experiments/test_reports.py` (workflow only) |
-| `W1-07` | 2 | Agent 5 | `NEEDS_CORRECTION` | `BLOCKED_BY_BLK-001` | `src/experiments/gradient_probe.py` | `python -m pytest -q tests/experiments/test_reports.py` (workflow only) |
+| `W1-06` | 2 | Agent 3 | `FIXTURE_VERIFIED` | `BLOCKED_BY_BLK-001` (clean rerun pending) | `src/experiments/solver_matrix.py` | `python -m pytest -q tests/experiments/test_solver_matrix.py tests/experiments/test_reports.py` |
+| `W1-07` | 2 | Agent 5 | `FIXTURE_VERIFIED` | `BLOCKED_BY_BLK-001` (clean rerun pending) | `src/experiments/gradient_probe.py` | `python -m pytest -q tests/experiments/test_gradient_probe.py` |
 | `W1-21` | 3 | Agent 4 | `PENDING` | `BLOCKED_BY_BLK-004` (roofs locked) | `src/experiments/input_bounds.py` | `python -m pytest -q tests/experiments/test_input_bounds.py` |
 | `W1-22` | 3 | Agent 4 | `PENDING` | `BLOCKED_BY_BLK-001` & `BLK-004` | `src/experiments/roof_fit.py` | `python -m pytest -q tests/experiments/test_roof_fit.py` |
 | `W1-23` | 3 | Agent 4 | `PENDING` | `BLOCKED_BY_BLK-001` | `src/experiments/radio_fit.py` | `python -m pytest -q tests/experiments/test_radio_fit.py` |

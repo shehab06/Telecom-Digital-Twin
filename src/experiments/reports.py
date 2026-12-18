@@ -11,6 +11,13 @@ from src.experiments import runs, splits
 RESULTS = ROOT_DIR / "results"
 CATEGORIES = {"validation": "01_validation", "calibration": "02_calibration",
               "solver": "03_solver", "materials": "04_materials"}
+EPHEMERAL_STUDY_KEYS = frozenset({"minutes", "batch"})
+
+
+def study_key(options):
+    """Stable 12-char study directory hash invariant to per-invocation budget/batch flags."""
+    canonical = {k: v for k, v in options.items() if k not in EPHEMERAL_STUDY_KEYS}
+    return runs.sha256_json(canonical)[:12]
 NOTES = {
     "validation": "Counts describe data availability. A blocked or underpowered partition needs review before use.",
     "calibration": "Fit rows only. Extra loss is hypothetical. MAE uses the fixed valid rows before the extra loss.",
@@ -238,7 +245,7 @@ def publish_run(out, options):
     """Render a completed study from its saved ledger, including failed attempts."""
     category = options["stage"]
     source = sanitize_run_name(options["source"])
-    study = runs.sha256_json(options)[:12]
+    study = study_key(options)
     settings = {**options, "input": out.name, **json.loads((out / "fit.json").read_text())}
     folder = RESULTS / CATEGORIES[category] / "runs" / source / f"{out.name}-{study}"
     if category == "calibration":
@@ -249,7 +256,7 @@ def publish_run(out, options):
         tables = material_tables(probe=probe)
         settings["probe"] = {key: value for key, value in probe.items() if key != "modes"}
     else:
-        ledger = pd.read_csv(out / study / "solver_matrix.csv")
+        ledger = pd.read_csv(out / study / "solver_matrix.csv", dtype={"trace": str})
         tables = solver_tables(ledger) if category == "solver" else material_tables(ledger)
         carriers = []
         source_rows = pd.concat(tables.values(), ignore_index=True)

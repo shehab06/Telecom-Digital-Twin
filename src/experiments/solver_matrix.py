@@ -2,10 +2,13 @@
 
 import argparse
 import csv
+import io
 from itertools import product
 from pathlib import Path
 
 import yaml
+
+from src.experiments import runs
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = {"A": (2_000_000, 5), "B": (2_000_000, 3),
@@ -55,14 +58,22 @@ def main():
             rt = {**base["ray_tracing"], **settings, "seed": seed}
             rows.append(dict(run_name=name, group=group, **rt))
     args.out.mkdir(parents=True, exist_ok=True)
+    written_yamls: set[str] = set()
     for row in rows:
-        target = args.out / (row["run_name"] + ".yaml")
-        cfg = {**base, "ray_tracing": {k: row[k] for k in base["ray_tracing"]}}
-        target.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    with (args.out / "profiles.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
+        filename = row["run_name"] + ".yaml"
+        written_yamls.add(filename)
+        target = args.out / filename
+        rt_keys = list(dict.fromkeys([*base["ray_tracing"], *(k for k in row if k not in {"run_name", "group"})]))
+        cfg = {**base, "ray_tracing": {k: row[k] for k in rt_keys if k in row}}
+        runs.atomic_write_yaml(target, cfg)
+    for stale in args.out.glob("rt_*.yaml"):
+        if stale.name not in written_yamls:
+            stale.unlink(missing_ok=True)
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    runs.atomic_write_text(args.out / "profiles.csv", buf.getvalue())
     print(f"Wrote {len(rows)} configurations to {args.out}")
 
 

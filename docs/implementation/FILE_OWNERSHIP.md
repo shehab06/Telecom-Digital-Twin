@@ -11,7 +11,7 @@ Rule: Exactly **one ticket and one primary owning agent** owns each path. Coordi
 | `W1-03` | 1 | **Agent 1** | `src/experiments/runs.py`, `tests/experiments/test_runs.py` | `src/simulator.py` |
 | `W1-04` | 1 | **Agent 2** | `src/experiments/metrics.py`, `tests/experiments/test_metrics.py` | None |
 | `W1-05` | 1 | **Agent 2** | `src/experiments/development.py`, `tests/experiments/test_development.py` | `src/calibrate.py` |
-| `W1-06` | 2 | **Agent 3** | `src/experiments/solver_matrix.py`, `tests/experiments/test_solver_matrix.py` | None |
+| `W1-06` | 2 | **Agent 3** | `src/experiments/solver_matrix.py`, `src/experiments/phase2.py`, `src/experiments/reports.py`, `src/experiments/phase2_gui.py`, `src/save_results.py`, `tests/experiments/test_solver_matrix.py`, `tests/experiments/test_reports.py` | `src/app.py`, `src/whatif.py`, `web/**`, `run.sh` *(approved via `DEC-013`)* |
 | `W1-07` | 2 | **Agent 5** | `src/experiments/gradient_probe.py`, `tests/experiments/test_gradient_probe.py` | None |
 | `W1-21` | 3 | **Agent 4** | `src/experiments/input_bounds.py`, `tests/experiments/test_input_bounds.py` | None |
 | `W1-22` | 3 | **Agent 4** | `src/experiments/roof_fit.py`, `tests/experiments/test_roof_fit.py` | `src/build_scene.py` |
@@ -37,4 +37,5 @@ Rule: Exactly **one ticket and one primary owning agent** owns each path. Coordi
 - `/home/ahmad/Projects/Gp/code/Vienna-full-4G-dataset-main/**` (original raw datasets)
 - `config/default.yaml` and `config/test1.yaml` (preserved unmodified)
 - `outputs/baseline/` and `outputs/calibrated/` (immutable reference artifacts)
-- `src/app.py`, `src/whatif.py`, `src/kpi_engine.py`, `src/validate.py`, `src/prepare_data.py`, `src/area_crop.py`, `src/plots.py`, `src/config.py`, `web/**`, `run.ps1`, `run.sh` (preserved unmodified unless an explicit contract amendment is approved)
+- `src/kpi_engine.py`, `src/validate.py`, `src/prepare_data.py`, `src/area_crop.py`, `src/plots.py`, `src/config.py`, `run.ps1` (preserved unmodified unless an explicit contract amendment is approved)
+- `src/app.py`, `src/whatif.py`, `web/**`, `run.sh` (Phase 2 Studio GUI, `--save-results`, POSIX process-group cancellation, and circular `360°` azimuth edits ratified under **`DEC-013`**; preserve baseline/calibrated simulation behavior unchanged)

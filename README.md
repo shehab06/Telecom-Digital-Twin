@@ -10,7 +10,7 @@ Standalone ray-tracing digital network twin of a **2 km × 2 km** urban window c
 - **Verified Antenna & Link Budget:** Corrected downtilt sign (`+pitch` downward), `4×1` `tr38901` sector arrays (`14.02 dBi` boresight gain verified against analytical FSPL), and conducted RS power (`15.2–15.7 dBm`) with no ad-hoc calibration offset.
 - **All 4 Operator A EARFCNs Preserved:** `6250` (`801.0 MHz`), `1700` (`1855.0 MHz`), `1871` (`1872.1 MHz`), and `2850` (`2630.0 MHz`) simulated independently with per-EARFCN co-channel SINR.
 - **Two-Tier Validation & Mentor-Bounded Calibration:** Per-`cell_id` + best-server evaluation against outdoor scanner/phone logs, plus spatially held-out calibration strictly bounded to `±2.0 m` height, `±25.0°` azimuth, `±2.0 dBm` RS power, and `±2.0°` electrical tilt.
-- **Interactive 3D WebGL & Dynamic What-If GUI:** Local FastAPI + Three.js application with instant power/outage recomputation (`< 1 s`) and selective single-sector GPU re-tracing (`~1–3 s`), neighbor-cell impact tracking, and full scenario export.
+- **Interactive 3D WebGL & Dynamic What-If GUI:** FastAPI + Three.js application with instant power/outage recomputation (`< 1 s`) and selective single-sector GPU re-tracing (`~1–3 s`), neighbor-cell impact tracking, and full scenario export.
 
 ## Directory Layout
 ```text
@@ -40,58 +40,54 @@ vienna_digital_twin/
 │   ├── calibrated/             # Mentor-calibrated grids, offsets, reports & plots
 │   └── whatif/                 # Exported What-If scenarios
 ├── requirements.txt
-└── run.ps1                     # Unified PowerShell runner
+└── run.ps1                     # PowerShell launcher for Google Colab
 ```
 
-## Google Colab
+## Google Colab from PowerShell
 
-For a cloned checkout, run these cells from the repository root after setup.
+Run the pipeline from Windows without opening a notebook. PowerShell uses Ubuntu WSL for [Google's Colab CLI](https://github.com/googlecolab/google-colab-cli) and file transfer. Only the Colab VM runs the project, including setup, simulation, calibration and pytest. There is no local fallback.
 
-```python
-from google.colab import drive
-drive.mount('/content/drive')
-!bash run.sh --all --save-results
-```
+1. Install Ubuntu WSL if needed (`wsl --install -d Ubuntu`), open Ubuntu once to finish setup, then install prerequisites there: `sudo apt update && sudo apt install -y python3-pip openssh-client`.
+2. Place the five inputs below in this checkout. From PowerShell in the project directory, run:
 
-The runner saves a dated ZIP after simulation, validation and calibration, before tests. Each snapshot includes available reports, metrics, plots and YAML settings across all local runs. Raw data, ray caches, grids and Parquet files stay local. These snapshots preserve reports only.
-
-Run `!bash run.sh --save-results` to export existing results without repeating the simulation. With `--gui --save-results`, the runner saves on normal exit or a handled interrupt. Save manually before disconnecting because a runtime reset may skip cleanup. The default destination is `My Drive/Telecom-Digital-Twin/results`. Set `VDT_RESULTS_DIR` to choose another directory.
-
-### Alternative packaged notebook
-
-1. Use `outputs/colab/Telecom-Digital-Twin.zip`. If missing, run `python pack_colab.py` locally with the project dependencies and the five uncompressed inputs listed below.
-2. In [Google Colab](https://colab.research.google.com/), upload [Telecom-Digital-Twin.ipynb](Telecom-Digital-Twin.ipynb) and save a copy in Drive.
-3. Select a GPU under **Runtime → Change runtime type**, choose **Runtime → Run all**, and approve the Drive mount. On first use, select the ZIP when prompted or place it at the top level of My Drive beforehand. Use a trusted ZIP because the project code runs with access to Drive.
-4. On later runs, open the saved notebook, choose **Run all**, and approve Drive access if asked. The notebook reads the existing dataset directly and saves a dated report ZIP in `My Drive/Telecom-Digital-Twin/results/`.
-
-Keep `My Drive/Telecom-Digital-Twin/project/data/` in place. Update code in `project/src/` independently of the data. The notebook uses the extracted project even if the original ZIP changes. The included terrain and building crops cover Westbahnhof. Switching areas requires the full city rasters.
-
-## Quick Start (PowerShell)
 ```powershell
-.\run.ps1 -Setup       # Create standalone Python 3.11 .venv & install requirements
-.\run.ps1 -Prepare     # Clean Operator A data -> data/processed/
-.\run.ps1 -BuildScene  # Build 3D terrain, buildings & meas_2km -> data/scene/
-.\run.ps1 -Test        # Run all pytest suites (physics, what-if, GUI API)
-.\run.ps1 -Simulate    # Run full 4-EARFCN baseline ray tracing -> outputs/baseline/
-.\run.ps1 -Validate    # Compute KPIs, metrics & 2D plots -> outputs/baseline/
-.\run.ps1 -Calibrate   # Run mentor-bounded calibration -> outputs/calibrated/
-.\run.ps1 -Gui         # Launch interactive 3D & What-If GUI at http://127.0.0.1:8000
-.\run.ps1 -ListRuns    # List default and all named experiment runs
+.\run.ps1 -All
 ```
+
+On first use, the launcher installs the CLI under your WSL home directory. Follow Google's terminal sign-in prompt and approve the Drive mount when requested. A T4 is requested by default; availability and charges depend on your Colab account. Use `-Gpu L4` or another supported GPU when starting a new session.
+
+The first run caches the five inputs as compressed files under **My Drive → Telecom-Digital-Twin → dataset**. Keep the originals in your checkout. A new VM restores matching files from Drive, verifies their SHA-256 checksums and decompresses them on the VM. An existing VM can populate Drive from its own matching files. Only missing, changed or corrupt inputs are uploaded from your PC. Changing the workbook does not resend the city rasters. Old versions remain in Drive until you remove them. Code and configs sync separately. Re-run `-All` after changing inputs.
+
+The runner downloads a dated report ZIP to `outputs/colab/` after successful simulation, validation or calibration. Grids, scenes and ray caches stay on the VM and disappear when it stops. A new `-All` session stops automatically on exit unless you specify `-KeepSession`. **Existing and step-by-step sessions stay active and can consume credits until stopped.**
+
+Enter Google's one-time code only in the requesting terminal. The WSL launcher uses Windows DPAPI to encrypt the saved Colab login for your Windows user under `~/.local/share/telecom-colab/keyring/` in Ubuntu. An explicit `PYTHON_KEYRING_BACKEND` overrides this default.
+
+### Reuse a GPU for individual stages or the GUI
+
+```powershell
+.\run.ps1 -All -KeepSession
+.\run.ps1 -Status
+.\run.ps1 -Test        # Reuses the VM's default baseline and calibrated outputs
+.\run.ps1 -Gui         # Private SSH forwarding to http://localhost:8000; Ctrl+C to exit
+.\run.ps1 -ListRuns
+.\run.ps1 -Stop        # Release the VM and discard its temporary files
+```
+
+Use `-Session name` consistently to target a separate runtime (default: `telecom-twin`). To run in stages, use `-Setup`, `-Prepare`, `-BuildScene`, `-Simulate`, `-Validate`, `-Calibrate`, then `-Test`. The GUI and What-If tests require default simulation results.
 
 ### Raw Data Setup (After Cloning)
 Binary dataset files are excluded from Git (exceeding GitHub's 100 MB file limit). Place these 5 files under `data/raw/` before running `.\run.ps1 -Setup -All`:
-- `data/raw/cell_info/cell_info_final_lte.xlsx`
+- `data/raw/cell_info/cell_info_final_lte V2.xlsx`
 - `data/raw/scanner/scanner_data_lte.parquet`
 - `data/raw/phone/phone_data_lte.parquet`
 - `data/raw/city_model/bkm_complete_31287.tif`
 - `data/raw/city_model/glm_complete_31287.tif`
 
 ### Named Runs & Dynamic Vienna Area Selection
-Every `-RunName` creates an isolated folder under `outputs/runs/<name>/` with a frozen `config_snapshot.yaml`:
+On the active Colab VM, each new `-RunName` creates an isolated folder under `outputs/runs/<name>/` with a frozen `config_snapshot.yaml`:
 ```powershell
-# Save an experiment after editing config/default.yaml (or pass -Config path\to\exp.yaml)
-.\run.ps1 -RunName "exp_brick_s03" -Simulate -Validate -Calibrate
+# Save an experiment after editing config/default.yaml (or pass -Config config/test1.yaml)
+.\run.ps1 -RunName "exp_brick_s03" -Prepare -BuildScene -Simulate -Validate -Calibrate
 
 # Run the entire pipeline on a custom area (by eNB ID, EPSG:31287 X/Y, or Lat/Lon)
 .\run.ps1 -RunName "stephansplatz_3km" -CenterX 625600 -CenterY 482900 -EvalKm 3 -Prepare -BuildScene -Simulate -Validate -Calibrate

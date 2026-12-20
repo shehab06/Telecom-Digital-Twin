@@ -255,7 +255,7 @@ def resolve_center_from_enb(cfg: dict[str, Any], enb_id: int) -> tuple[float, fl
     df = pd.read_excel(cfg["paths"]["raw_cell_info_xlsx"], sheet_name="cell_info_final_lte_A")
     df = df[(df["operator"] == operator) & (pd.to_numeric(df["enb_id"], errors="coerce") == int(enb_id))]
     if len(df) == 0:
-        raise ValueError(f"Operator {operator} eNB {enb_id} not found in cell_info_final_lte.xlsx.")
+        raise ValueError(f"Operator {operator} eNB {enb_id} not found in cell_info_final_lte V2.xlsx.")
 
     lon = float(df["longitude"].mean())
     lat = float(df["latitude"].mean())

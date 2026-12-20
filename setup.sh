@@ -268,7 +268,7 @@ install_cloudflared() {
 }
 
 dataset_ready() {
-  [[ -s "$RAW_DIR/cell_info/cell_info_final_lte.xlsx" ]] &&
+  [[ -s "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx" ]] &&
   [[ -s "$RAW_DIR/scanner/scanner_data_lte.parquet" ]] &&
   [[ -s "$RAW_DIR/phone/phone_data_lte.parquet" ]] &&
   [[ -s "$RAW_DIR/city_model/bkm_complete_31287.tif" ]] &&
@@ -390,7 +390,7 @@ setup_dataset() {
   unzip -q -o "$archive_path" -d "$extract_dir"
 
   echo "  Populating $RAW_DIR ..."
-  place_single_file "$extract_dir" "cell_info_final_lte.xlsx" "$RAW_DIR/cell_info/cell_info_final_lte.xlsx"
+  place_single_file "$extract_dir" "cell_info_final_lte V2.xlsx" "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx"
   place_single_file "$extract_dir" "scanner_data_lte.parquet" "$RAW_DIR/scanner/scanner_data_lte.parquet"
   place_single_file "$extract_dir" "phone_data_lte.parquet"   "$RAW_DIR/phone/phone_data_lte.parquet"
   place_geotiff     "$extract_dir" "bkm_complete_31287.tif"   "$RAW_DIR/city_model/bkm_complete_31287.tif"
@@ -424,7 +424,7 @@ print(f'  sionna-rt:   active variant={mi.variant()}, cuda={bool(dr.has_backend(
   if [[ "$SKIP_DATA" -eq 0 ]]; then
     echo "  Raw dataset files:"
     ls -lh \
-      "$RAW_DIR/cell_info/cell_info_final_lte.xlsx" \
+      "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx" \
       "$RAW_DIR/scanner/scanner_data_lte.parquet" \
       "$RAW_DIR/phone/phone_data_lte.parquet" \
       "$RAW_DIR/city_model/bkm_complete_31287.tif" \

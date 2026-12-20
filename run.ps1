@@ -1,20 +1,4 @@
-<#
-.SYNOPSIS
-    Entry point for the standalone Vienna Operator A Digital Network Twin.
-
-.DESCRIPTION
-    Manages the standalone Python 3.11 virtual environment (.venv) and runs
-    individual pipeline stages, named experiments, custom Vienna study areas,
-    or the interactive 3D & What-If GUI.
-
-.EXAMPLE
-    .\run.ps1 -All
-    .\run.ps1 -RunName "exp_brick_s03" -Simulate -Validate -Calibrate
-    .\run.ps1 -RunName "stephansplatz_3km" -CenterX 625600 -CenterY 482900 -EvalKm 3 -Prepare -BuildScene -Simulate -Validate -Calibrate
-    .\run.ps1 -RunName "enb518_focus" -CenterEnb 518 -EvalKm 2 -Prepare -BuildScene -Simulate -Validate
-    .\run.ps1 -ListRuns
-    .\run.ps1 -RunName "stephansplatz_3km" -Gui
-#>
+# Launch the Linux pipeline on Google Colab through Ubuntu WSL.
 param(
     [switch]$Setup,
     [switch]$Prepare,
@@ -36,174 +20,41 @@ param(
     [Nullable[double]]$EvalKm = $null,
     [Nullable[double]]$GuardKm = $null,
     [Nullable[double]]$CellSizeM = $null,
-    [string]$Python = ""
+    [ValidateSet("T4","L4","A100","H100","G4")][string]$Gpu = "T4",
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$Session = "telecom-twin",
+    [switch]$Stop,
+    [switch]$Status,
+    [switch]$KeepSession
 )
 
 $ErrorActionPreference = "Stop"
-$Root = $PSScriptRoot
-$Venv = Join-Path $Root ".venv"
-$VenvPy = Join-Path $Venv "Scripts\python.exe"
-$Src = Join-Path $Root "src"
-$Tests = Join-Path $Root "tests"
-
-function Write-Step($msg) {
-    Write-Host "`n==> $msg" -ForegroundColor Cyan
+$pipeline = @()
+foreach ($name in "Setup","Prepare","BuildScene","Simulate","Validate","Calibrate","Test","All","ListRuns","Gui") {
+    if ($PSBoundParameters[$name]) { $pipeline += "-$name" }
 }
-
-function Initialize-Venv {
-    if (Test-Path $VenvPy) {
-        return
-    }
-    Write-Step "Creating standalone Python 3.11 virtual environment in .venv"
-    $fallbackPy311 = "C:\Users\sheha\AppData\Local\Programs\Python\Python311\python.exe"
-
-    if ($Python) {
-        & $Python -m venv $Venv
-    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-        & py -3.11 -m venv $Venv
-    } elseif (Test-Path $fallbackPy311) {
-        & $fallbackPy311 -m venv $Venv
-    } else {
-        & python -m venv $Venv
-    }
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not create virtual environment in $Venv."
-    }
-
-    & $VenvPy -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to upgrade pip."
-    }
-
-    & $VenvPy -m pip install -r (Join-Path $Root "requirements.txt")
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to install requirements.txt."
-    }
+if ($Stop -or $Status) {
+    if (($Stop -and $Status) -or $pipeline.Count) { throw "Use -Stop or -Status separately." }
+    $pipeline += $(if ($Stop) { "stop" } else { "status" })
+} elseif (!$pipeline.Count) {
+    Write-Host 'Use .\run.ps1 -All to run on Google Colab, -Status to inspect or -Stop to release the GPU.'
+    return
 }
-
-function Invoke-PyStep($title, $scriptName) {
-    $scriptPath = Join-Path $Src $scriptName
-    if (-not (Test-Path $scriptPath)) {
-        Write-Host "`n[Skip] $scriptName is not implemented yet ($title)." -ForegroundColor Yellow
-        return
-    }
-
-    Write-Step $title
-    $t0 = Get-Date
-    & $VenvPy $scriptPath
-    if ($LASTEXITCODE -ne 0) {
-        # Dr.Jit/OptiX can occasionally crash on first kernel compilation; retry once with cached kernels.
-        Write-Host "    $scriptName failed (exit code $LASTEXITCODE) - retrying once..." -ForegroundColor Yellow
-        & $VenvPy $scriptPath
-        if ($LASTEXITCODE -ne 0) {
-            throw "$scriptName failed (exit code $LASTEXITCODE)."
+foreach ($name in "RunName","Config","CenterX","CenterY","CenterLat","CenterLon","CenterEnb","EvalKm","GuardKm","CellSizeM") {
+    if (!$PSBoundParameters.ContainsKey($name)) { continue }
+    $value = [string]$PSBoundParameters[$name]
+    if ($name -eq "Config") {
+        $value = $value.Replace('\','/') -replace '^\./',''
+        if ($value -notmatch '^config/[\w.-]+\.ya?ml$' -or !(Test-Path -LiteralPath (Join-Path $PSScriptRoot $value))) {
+            throw "Use a project YAML file such as -Config config/test1.yaml."
         }
     }
-    Write-Host ("    finished in {0:N1} s" -f ((Get-Date) - $t0).TotalSeconds) -ForegroundColor DarkGray
+    if ($name -eq "RunName" -and $value -notmatch '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$') { throw "Invalid run name." }
+    $pipeline += @("-$name", $value)
 }
-
-Initialize-Venv
-
-$env:PYTHONIOENCODING = "utf-8"
-$env:PYTHONUNBUFFERED = "1"
-$env:VDT_RUN_NAME = ""
-$env:VDT_CONFIG = ""
-
+Push-Location $PSScriptRoot
 try {
-    if ($ListRuns) {
-        & $VenvPy (Join-Path $Src "run_setup.py") --list-runs
-        if ($LASTEXITCODE -ne 0) { throw "run_setup.py --list-runs failed." }
-        return
-    }
-
-    $runPrepare    = $Prepare -or $All
-    $runBuildScene = $BuildScene -or $All
-    $runTest       = $Test -or $All
-    $runSimulate   = $Simulate -or $All
-    $runValidate   = $Validate -or $All
-    $runCalibrate  = $Calibrate -or $All
-
-    $hasAreaFlags = ($null -ne $CenterX) -or ($null -ne $CenterY) -or ($null -ne $CenterLat) -or ($null -ne $CenterLon) -or ($null -ne $CenterEnb) -or ($null -ne $EvalKm) -or ($null -ne $GuardKm) -or ($null -ne $CellSizeM)
-    $hasConfigOrRun = ($RunName -ne "") -or ($Config -ne "") -or $hasAreaFlags
-
-    if ($hasConfigOrRun) {
-        $setupArgs = @((Join-Path $Src "run_setup.py"))
-        if ($RunName -ne "") { $setupArgs += @("--run-name", $RunName) }
-        if ($Config -ne "") { $setupArgs += @("--config", $Config) }
-        if ($null -ne $CenterX) { $setupArgs += @("--center-x", "$CenterX") }
-        if ($null -ne $CenterY) { $setupArgs += @("--center-y", "$CenterY") }
-        if ($null -ne $CenterLat) { $setupArgs += @("--center-lat", "$CenterLat") }
-        if ($null -ne $CenterLon) { $setupArgs += @("--center-lon", "$CenterLon") }
-        if ($null -ne $CenterEnb) { $setupArgs += @("--center-enb", "$CenterEnb") }
-        if ($null -ne $EvalKm) { $setupArgs += @("--eval-km", "$EvalKm") }
-        if ($null -ne $GuardKm) { $setupArgs += @("--guard-km", "$GuardKm") }
-        if ($null -ne $CellSizeM) { $setupArgs += @("--cell-size-m", "$CellSizeM") }
-        $isGuiOnly = $Gui -and -not ($runPrepare -or $runBuildScene -or $runTest -or $runSimulate -or $runValidate -or $runCalibrate)
-        if ($isGuiOnly) { $setupArgs += "--gui-only" }
-
-        Write-Step "Configuring Run & Study Area"
-        $setupOut = & $VenvPy @setupArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "run_setup.py failed (exit code $LASTEXITCODE)."
-        }
-        foreach ($line in $setupOut) {
-            if ($line -match "^RUN_NAME=(.*)$") {
-                $env:VDT_RUN_NAME = $Matches[1].Trim()
-            } elseif ($line -match "^SNAPSHOT_PATH=(.*)$") {
-                $env:VDT_CONFIG = $Matches[1].Trim()
-            } else {
-                Write-Host "  $line"
-            }
-        }
-        if ($env:VDT_RUN_NAME) {
-            Write-Host ("  Active Run: {0} -> outputs/runs/{0}/" -f $env:VDT_RUN_NAME) -ForegroundColor Green
-        }
-    }
-
-    if ($Setup) {
-        Write-Step "Environment ready ($VenvPy)"
-        & $VenvPy --version
-    }
-
-    if ($runPrepare)    { Invoke-PyStep "Preparing Operator A data (prepare_data.py)" "prepare_data.py" }
-    if ($runBuildScene) { Invoke-PyStep "Building 3D terrain & building scene (build_scene.py)" "build_scene.py" }
-
-    if ($runTest) {
-        if (Test-Path $Tests) {
-            $testFiles = Get-ChildItem -Path $Tests -Filter "test_*.py" -ErrorAction SilentlyContinue
-            if ($testFiles) {
-                Write-Step "Running physics & geometry tests (pytest)"
-                & $VenvPy -m pytest $Tests -v
-                if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
-            } else {
-                Write-Host "`n[Skip] No test_*.py files found yet in $Tests." -ForegroundColor Yellow
-            }
-        }
-    }
-
-    if ($runSimulate)   { Invoke-PyStep "Running multi-band baseline simulation (simulator.py)" "simulator.py" }
-    if ($runValidate)   { Invoke-PyStep "Validating baseline against measurements (validate.py)" "validate.py" }
-    if ($runCalibrate)  { Invoke-PyStep "Running bounded calibration (calibrate.py)" "calibrate.py" }
-
-    if ($Gui) {
-        $appPath = Join-Path $Src "app.py"
-        if (-not (Test-Path $appPath)) {
-            Write-Host "`n[Skip] app.py is not implemented yet (Interactive GUI)." -ForegroundColor Yellow
-        } else {
-            Write-Step "Starting Interactive 3D & What-If GUI"
-            $guiArgs = @($appPath)
-            if ($env:VDT_RUN_NAME) { $guiArgs += @("--run-name", $env:VDT_RUN_NAME) }
-            if ($env:VDT_CONFIG) { $guiArgs += @("--config", $env:VDT_CONFIG) }
-            & $VenvPy @guiArgs
-            if ($LASTEXITCODE -ne 0) { throw "GUI server exited with code $LASTEXITCODE." }
-        }
-    }
-
-    if (-not ($Setup -or $runPrepare -or $runBuildScene -or $runTest -or $runSimulate -or $runValidate -or $runCalibrate -or $Gui)) {
-        Write-Host "No action switch provided. Use -Setup, -All, -Prepare, -BuildScene, -Test, -Simulate, -Validate, -Calibrate, -ListRuns, or -Gui." -ForegroundColor Yellow
-    }
-}
-finally {
-    $env:VDT_RUN_NAME = ""
-    $env:VDT_CONFIG = ""
+    & wsl.exe -d Ubuntu --exec bash ./colab.sh $Session $Gpu ([int]$KeepSession.IsPresent) @pipeline
+    if ($LASTEXITCODE -ne 0) { throw "Colab command failed (exit $LASTEXITCODE). No local fallback." }
+} finally {
+    Pop-Location
 }

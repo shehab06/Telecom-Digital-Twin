@@ -797,7 +797,7 @@ def _build_trial_paths(
         "calibrated_dir": outputs_dir / "calibrated",
         "whatif_dir": outputs_dir / "whatif",
         "web_dir": ROOT_DIR / "web",
-        "raw_cell_info_xlsx": raw_dir / "cell_info" / "cell_info_final_lte.xlsx",
+        "raw_cell_info_xlsx": raw_dir / "cell_info" / "cell_info_final_lte V2.xlsx",
         "raw_scanner_parquet": raw_dir / "scanner" / "scanner_data_lte.parquet",
         "raw_phone_parquet": raw_dir / "phone" / "phone_data_lte.parquet",
         "raw_bkm_tif": raw_dir / "city_model" / "bkm_complete_31287.tif",

@@ -67,11 +67,13 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 - Colab persistence: `run.sh --save-results` → `src/save_results.py` — `destination` L14, `files` L25, `export` L39.
 
-- **Colab:** `pack_colab.py` — `find_input()` L14 | `main()` L24 creates the one-time upload. `Telecom-Digital-Twin.ipynb` cells `mount`, `dataset` and `export` reuse inputs and save reports in Google Drive. See [Google Colab](README.md#google-colab).
+- **Colab:** `run.ps1` forwards pipeline arguments through Ubuntu WSL to `colab.sh` (session management, data transfer, remote `run.sh`, report download and private GUI). See [Google Colab from PowerShell](README.md#google-colab-from-powershell).
 
 - **Configs:** `config/default.yaml` (Westbahnhof 4 km sim / 2 km eval, 4 LTE EARFCNs, Sionna RT, mentor bounds) | `config/test1.yaml` (experiment config) | `requirements.txt`
 - **Runners:** `run.sh` (Linux bash runner) | `run.ps1` (Windows PowerShell runner) | `setup.sh` (Colab/Linux environment, uv, dataset download, cloudflared)
-- **`README.md` (111 lines)** — Overview `L1`, Directory Layout `L15`, Colab `L46`, PowerShell `L69`, Named Runs `L90`, Verified Accuracy Table `L104`.
+- **`tools/colab_wsl_keyring.py`** - Windows DPAPI keyring adapter for the WSL Colab CLI.
+- **`tools/drive_cache.sh`** - Colab-side verified Google Drive input cache, restore and upload.
+- **`README.md`** - Overview L1, layout L15, Colab from PowerShell L46, named runs L86, accuracy L100.
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
@@ -81,7 +83,7 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - [Summary](results/SUMMARY.md) · [Commands](docs/implementation/PHASE_2.md) · [Archive](results/archive/README.md)
 - `src/experiments/phase2.py` — `prepare` L21, `validate` L204, `search` L233, `main` L360 · `src/experiments/gradient_probe.py` — `worker` L31, `probe` L138
 - `src/experiments/reports.py` — `audit_run` L35, `solver_tables` L57, `material_tables` L80, `publish` L205, `publish_run` L237, `publish_comparison` L274, `rebuild_archive` L287 · `tests/experiments/test_reports.py`
-- Studio `web/index.html` L510 and `web/phase2.js` · Results `web/experiment-results.js` and `web/results.html` · `src/experiments/phase2_gui.py` — `Phase2Request` L22, `saved_settings` L64, `catalog` L100, `reports` L121, `view_results` L166 · `src/app.py` routes L1304 · Colab cell `phase2-source`
+- Studio `web/index.html` L510 and `web/phase2.js` · Results `web/experiment-results.js` and `web/results.html` · `src/experiments/phase2_gui.py` — `Phase2Request` L22, `saved_settings` L64, `catalog` L100, `reports` L121, `view_results` L166 · `src/app.py` routes L1304
 - [Solver profiles](docs/implementation/MASTER_PLAN.md#phase-2-solver-profiles) · `src/experiments/solver_matrix.py` — `factorial_profiles` L15 · [Full matrix](docs/implementation/PHASE_2_PROFILES.csv)
 
 ## Phase 1 experiments

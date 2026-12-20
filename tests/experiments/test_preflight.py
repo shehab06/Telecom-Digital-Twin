@@ -68,7 +68,7 @@ def _make_synthetic_cfg(tmp_path: Path, *, create_keys: tuple[str, ...] = RAW_KE
     """Build a synthetic cfg['paths'] dict with optional created raw files."""
     raw_dir = tmp_path / "data" / "raw"
     mapping = {
-        "raw_cell_info_xlsx": raw_dir / "cell_info" / "cell_info_final_lte.xlsx",
+        "raw_cell_info_xlsx": raw_dir / "cell_info" / "cell_info_final_lte V2.xlsx",
         "raw_scanner_parquet": raw_dir / "scanner" / "scanner_data_lte.parquet",
         "raw_phone_parquet": raw_dir / "phone" / "phone_data_lte.parquet",
         "raw_bkm_tif": raw_dir / "city_model" / "bkm_complete_31287.tif",

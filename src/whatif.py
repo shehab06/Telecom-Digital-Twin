@@ -341,6 +341,15 @@ class WhatIfEngine:
             cal_dir = paths["calibrated_dir"]
             self.base_dir = cal_dir if (cal_dir / "tx_manifest.parquet").exists() else paths["baseline_dir"]
 
+        # Detect optional portable material state.json for fitted material bases
+        cand_state = self.base_dir.parent / "state.json"
+        self.material_state_path: Path | None = cand_state if cand_state.exists() else None
+        self.material_state: dict[str, Any] | None = None
+        if self.material_state_path is not None:
+            from src.materials.state import load_material_state
+
+            self.material_state = load_material_state(self.material_state_path)
+
         self.base_pg_by_earfcn, self.base_manifest = load_simulation_cache(self.base_dir)
         if "enabled" not in self.base_manifest.columns:
             self.base_manifest["enabled"] = True
@@ -364,7 +373,14 @@ class WhatIfEngine:
         if self._ctx is None:
             from src.simulator import load_simulation_context
 
-            self._ctx = load_simulation_context(self.cfg)
+            scene_xml_override = None
+            if self.material_state is not None:
+                rel_xml = self.material_state.get("scene_xml_rel")
+                if rel_xml:
+                    cand = self.cfg["paths"]["outputs_dir"] / rel_xml
+                    if cand.exists():
+                        scene_xml_override = cand
+            self._ctx = load_simulation_context(self.cfg, scene_xml_override=scene_xml_override)
         return self._ctx
 
     def _retrace_via_subprocess(
@@ -405,6 +421,8 @@ class WhatIfEngine:
                 ]
                 if self.cfg.get("run_name"):
                     cmd.extend(["--run-name", str(self.cfg["run_name"])])
+                if self.material_state_path is not None:
+                    cmd.extend(["--material-state", str(self.material_state_path.resolve())])
                 if ov:
                     cmd.extend(["--rt-overrides", json.dumps(ov)])
 

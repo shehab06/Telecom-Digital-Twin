@@ -76,6 +76,7 @@ def _build_paths(
         "runs_dir": runs_dir,
         "baseline_dir": outputs_dir / "baseline",
         "calibrated_dir": outputs_dir / "calibrated",
+        "materials_dir": outputs_dir / "materials",
         "whatif_dir": outputs_dir / "whatif",
         "web_dir": ROOT_DIR / "web",
         "raw_cell_info_xlsx": raw_dir / "cell_info" / "cell_info_final_lte V2.xlsx",
@@ -91,6 +92,111 @@ def _build_paths(
         "scene_xml": scene_dir / "scene.xml",
         "meas_surface_ply": scene_dir / "meas_2km.ply",
     }
+
+
+DEFAULT_MATERIAL_OPTIMIZATION: dict[str, Any] = {
+    "enabled": False,
+    "tx_source": "baseline",
+    "seed": 42,
+    "observations": {
+        "min_samples": 1,
+        "sensitivity_counts": [3, 20],
+        "radius_m": 100.0,
+        "validation_fraction": 0.20,
+    },
+    "selection": {
+        "mode": "paths",
+        "max_groups": 4,
+    },
+    "search": {
+        "tx_per_earfcn": 2,
+        "batch_size": 1,
+        "samples_per_tx": 250000,
+        "max_depth": 3,
+        "diffuse_reflection": True,
+        "diffraction": True,
+        "edge_diffraction": True,
+        "refraction": True,
+    },
+    "loss": {
+        "huber_delta_db": 1.0,
+        "prior_lambda_db": 0.01,
+    },
+    "benchmark": {
+        "gpu_seconds": None,
+        "wall_seconds": None,
+        "validate_at_pct": [0, 20, 40, 60, 80, 100],
+    },
+    "bo": {
+        "warm_starts": 10,
+        "guided_trials": 15,
+        "xi_db": 0.01,
+        "pool_size": 2048,
+    },
+    "bo_categorical": {
+        "categories": ["concrete", "brick", "glass", "marble"],
+        "warm_starts": 10,
+        "trials": 25,
+        "xi_db": 0.01,
+        "kernel": "matern",
+    },
+    "adam": {
+        "learning_rate": 0.01,
+        "beta1": 0.9,
+        "beta2": 0.999,
+        "eps": 1e-8,
+        "grad_clip": 1.0,
+        "steps": 60,
+        "smoke_validate_every": 10,
+        "patience": 3,
+        "min_delta_db": 0.05,
+    },
+    "lbfgsb": {
+        "maxcor": 5,
+        "maxls": 10,
+        "gtol": 1e-4,
+    },
+    "pso": {
+        "particles": 8,
+        "inertia": 0.7,
+        "cognitive": 1.4,
+        "social": 1.4,
+        "vmax": 0.20,
+        "stagnation_generations": 3,
+        "min_delta_db": 0.01,
+    },
+    "pso_adam": {
+        "pso_fraction": 0.60,
+        "reset_moments": True,
+    },
+    "acceptance": {
+        "min_improvement_db": 0.2,
+        "max_hit_rate_drop_pp": 1.0,
+        "seeds": [42, 43],
+    },
+}
+
+MATERIAL_METHOD_REGISTRY: tuple[str, ...] = (
+    "bo",
+    "adam",
+    "lbfgsb",
+    "pso",
+    "pso_adam",
+    "bo_categorical",
+)
+
+
+def resolve_material_optimization_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Deep-merge optional cfg['material_optimization'] over defaults."""
+    resolved = copy.deepcopy(DEFAULT_MATERIAL_OPTIMIZATION)
+    override = cfg.get("material_optimization")
+    if isinstance(override, dict):
+        for k, v in override.items():
+            if isinstance(v, dict) and isinstance(resolved.get(k), dict):
+                resolved[k].update(copy.deepcopy(v))
+            else:
+                resolved[k] = copy.deepcopy(v)
+    return resolved
 
 
 def load_config(
@@ -146,8 +252,14 @@ def _summarize_run_dir(run_name: str, run_dir: Path, cfg_file: Path) -> dict[str
     dom = c["domain"]
     base_dir = run_dir / "baseline"
     cal_dir = run_dir / "calibrated"
+    mat_dir = run_dir / "materials"
     has_base = (base_dir / "tx_manifest.parquet").exists()
     has_cal = (cal_dir / "tx_manifest.parquet").exists()
+    completed_materials = [
+        m for m in MATERIAL_METHOD_REGISTRY
+        if (mat_dir / m / "final" / "tx_manifest.parquet").exists()
+        and (mat_dir / m / "state.json").exists()
+    ]
 
     def _read_mae(d: Path) -> float | None:
         vp = d / "validation_metrics.json"
@@ -171,6 +283,8 @@ def _summarize_run_dir(run_name: str, run_dir: Path, cfg_file: Path) -> dict[str
         "cell_size_m": float(dom["cell_size_m"]),
         "has_baseline": has_base,
         "has_calibrated": has_cal,
+        "has_materials": bool(completed_materials),
+        "material_methods": completed_materials,
         "has_custom_scene": (run_dir / "scene" / "scene.xml").exists(),
         "audit_ready": run_name != "default" and (run_dir / "config_snapshot.yaml").is_file()
                        and (run_dir / "processed/opA_scanner_4km.parquet").is_file(),

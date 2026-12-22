@@ -78,6 +78,17 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
 
+## Material Optimization (`src/materials/`)
+
+- **`src/materials/observations.py`** — 56/14/30 block split (`assign_three_way_spatial_split`), `prepare_observations()`, linear two-face gain averaging, `-135 dBm` floor, `F` and `J` losses.
+- **`src/materials/state.py`** — Portable `state.json` schema & checksums, latent `(u, v, w)` transforms, 4- and 9-category ITU libraries (`validate_material_library()`).
+- **`src/materials/scene.py`** — `building_index.parquet` loader, `PathSolver` attribution + proximity fallback, configurable group selection, PLY partition export (`export_partitioned_scene()`).
+- **`src/materials/forward.py`** — Dr.Jit `loop_mode="evaluated"` forward/AD path, pre-flight gradient probe (`run_gradient_probe()`), matched-seed `*_fd` fallback.
+- **Optimizers:** `bayes.py` (`run_continuous_bo`, `run_categorical_bo`), `adam.py` (`run_adam`), `lbfgsb.py` (`run_lbfgsb`), `pso.py` (`run_pso`), `pso_adam.py` (`run_pso_adam`).
+- **`src/materials/report.py`** — `paired_block_bootstrap()`, `evaluate_acceptance_gate()`, `write_comparison_artifacts()`.
+- **`src/materials/__main__.py`** — CLI (`prepare`, `ablation`, `smoke`, `fit --resume`, `finalize`).
+- **`tests/test_materials_core.py`** — CPU unit tests across Milestones 1–7.
+
 ## Experiments and results
 
 - [Summary](results/SUMMARY.md) · [Commands](docs/implementation/PHASE_2.md) · [Archive](results/archive/README.md)

@@ -99,11 +99,47 @@ def apply_scattering_coefficients(scene: rt.Scene, scene_cfg: dict[str, Any]) ->
             mat.scattering_coefficient = g_scat
 
 
+def apply_material_state_for_freq(
+    scene: rt.Scene,
+    freq_hz: float,
+    material_state: dict[str, Any],
+) -> None:
+    """Bind per-group (εr, σ, S) from a portable material state by exact material ID.
+
+    Must be called *after* ``scene.frequency = freq_hz`` because ITU frequency
+    callbacks can overwrite fitted values on every carrier switch.
+    """
+    earfcn_key: str | None = None
+    best_diff = float("inf")
+    for ch_str in material_state.get("resolved_by_earfcn", {}):
+        try:
+            _, _, ch_freq = earfcn_to_band_info(int(ch_str))
+            diff = abs(ch_freq - float(freq_hz))
+            if diff < best_diff:
+                best_diff = diff
+                earfcn_key = ch_str
+        except Exception:
+            continue
+    if earfcn_key is None or best_diff > 1e5:
+        raise ValueError(f"No resolved material state found for frequency {freq_hz:.1f} Hz.")
+
+    overrides = material_state["resolved_by_earfcn"][earfcn_key]
+    for mat_id, props in overrides.items():
+        if mat_id not in scene.radio_materials:
+            raise KeyError(f"Material ID {mat_id!r} from state not found in scene.radio_materials.")
+        mat = scene.radio_materials[mat_id]
+        mat.relative_permittivity = float(props["relative_permittivity"])
+        mat.conductivity = float(props["conductivity"])
+        if "scattering_coefficient" in props:
+            mat.scattering_coefficient = float(props["scattering_coefficient"])
+
+
 def configure_scene_rf(
     scene: rt.Scene,
     freq_hz: float,
     rf_cfg: dict[str, Any],
     scene_cfg: dict[str, Any] | None = None,
+    material_state: dict[str, Any] | None = None,
 ) -> None:
     """Clear transmitters and configure carrier frequency, materials, and TX/RX arrays."""
     if hasattr(scene, "transmitters"):
@@ -114,6 +150,8 @@ def configure_scene_rf(
     if scene_cfg is not None:
         apply_scattering_coefficients(scene, scene_cfg)
     scene.frequency = float(freq_hz)
+    if material_state is not None:
+        apply_material_state_for_freq(scene, float(freq_hz), material_state)
     if hasattr(scene, "synthetic_array"):
         scene.synthetic_array = True
 

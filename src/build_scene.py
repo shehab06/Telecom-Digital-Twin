@@ -131,7 +131,9 @@ def build_buildings_mesh(
 
     bldg_verts: list[np.ndarray] = []
     bldg_faces: list[np.ndarray] = []
+    bldg_records: list[dict[str, Any]] = []
     v_count = 0
+    f_count = 0
     n_buildings = 0
     roof_heights: list[float] = []
 
@@ -199,9 +201,31 @@ def build_buildings_mesh(
         w1 = np.column_stack([idx, nxt, n + nxt])
         w2 = np.column_stack([idx, n + nxt, n + idx])
 
+        faces_this = np.vstack([tri_top[:, ::-1], tri_top + n, w1, w2])
         bldg_verts.append(np.vstack([vb, vt]).astype(np.float32))
-        bldg_faces.append(np.vstack([tri_top[:, ::-1], tri_top + n, w1, w2]) + v_count)
+        bldg_faces.append(faces_this + v_count)
+
+        import hashlib as _hashlib
+
+        canon_pts = np.round(pts_local, 2).tolist()
+        bid = _hashlib.sha1(f"{sim_half_m:.1f}:{canon_pts}".encode("utf-8")).hexdigest()[:12]
+        bldg_records.append(
+            {
+                "building_id": bid,
+                "vertex_start": int(v_count),
+                "vertex_end": int(v_count + 2 * n),
+                "face_start": int(f_count),
+                "face_end": int(f_count + len(faces_this)),
+                "centroid_x": float(np.mean(pts_local[:, 0])),
+                "centroid_y": float(np.mean(pts_local[:, 1])),
+                "roof_height_m": float(h_bldg),
+                "z_base_m": float(z_base),
+                "z_roof_m": float(z_roof),
+                "area_m2": float(cv2.contourArea(c_approx)),
+            }
+        )
         v_count += 2 * n
+        f_count += len(faces_this)
         n_buildings += 1
         roof_heights.append(h_bldg)
 
@@ -210,8 +234,14 @@ def build_buildings_mesh(
     mesh = trimesh.Trimesh(vertices=verts_all, faces=faces_all, process=False)
     mesh.export(out_path)
 
+    import pandas as _pd
+
+    index_path = Path(out_path).with_name("building_index.parquet")
+    _pd.DataFrame(bldg_records).to_parquet(index_path, index=False)
+
     return {
         "path": str(out_path),
+        "building_index_path": str(index_path),
         "buildings": int(n_buildings),
         "vertices": int(len(verts_all)),
         "faces": int(len(faces_all)),

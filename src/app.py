@@ -577,13 +577,27 @@ class AppState:
             return c["paths"]["calibrated_dir"]
         if source == "baseline":
             return c["paths"]["baseline_dir"]
+        if source.startswith("materials_"):
+            from src.config import MATERIAL_METHOD_REGISTRY
+
+            method = source[len("materials_") :]
+            if method not in MATERIAL_METHOD_REGISTRY:
+                raise ValueError(f"Unknown material method source: {source!r}")
+            return c["paths"]["materials_dir"] / method / "final"
         raise ValueError(f"Unknown base source: {source!r}")
 
     def available_sources(self, cfg: dict[str, Any] | None = None) -> list[str]:
+        from src.config import MATERIAL_METHOD_REGISTRY
+
         c = cfg or self.cfg
         sources: list[str] = []
         for s in ("calibrated", "baseline"):
             if (self._source_dir(s, c) / "tx_manifest.parquet").exists():
+                sources.append(s)
+        for m in MATERIAL_METHOD_REGISTRY:
+            s = f"materials_{m}"
+            d = self._source_dir(s, c)
+            if (d / "tx_manifest.parquet").exists() and (d.parent / "state.json").exists():
                 sources.append(s)
         return sources
 
@@ -607,6 +621,7 @@ class AppState:
                 retrace_batch_size=32,
             )
             self.latest_result = None
+            self.source_kpis_cache = {}
 
     def switch_run(self, run_name: str) -> None:
         clean = None if (not run_name or run_name.strip().lower() == "default") else sanitize_run_name(run_name)
@@ -629,6 +644,7 @@ class AppState:
             self.base_source = new_src
             self.engine = new_engine
             self.latest_result = None
+            self.source_kpis_cache = {}
             self.geometry_cache = None
             self.measured_grids_cache = None
             self.source_kpis_cache = {}
@@ -1304,6 +1320,25 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
             return _sanitize_json({"saved": fname, "config_files": config_files, "config": cfg_data, "raw_yaml": raw_yaml})
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/materials/sources")
+    def get_material_sources() -> dict[str, Any]:
+        return _sanitize_json(
+            {
+                "run_name": state.cfg.get("run_name") or "default",
+                "available_sources": state.available_sources(),
+                "active_source": state.base_source,
+            }
+        )
+
+    @app.get("/api/materials/comparison")
+    def get_material_comparison() -> dict[str, Any]:
+        comp_path = state.cfg["paths"]["materials_dir"] / "comparison.json"
+        if not comp_path.exists():
+            return _sanitize_json({"available": False, "run_name": state.cfg.get("run_name") or "default"})
+        data = json.loads(comp_path.read_text(encoding="utf-8"))
+        data["available"] = True
+        return _sanitize_json(data)
 
     app.include_router(report_routes)
 

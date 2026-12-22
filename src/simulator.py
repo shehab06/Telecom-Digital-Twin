@@ -42,7 +42,11 @@ class SimulationContext:
     solver: rt.RadioMapSolver
 
 
-def load_simulation_context(cfg: dict[str, Any] | None = None) -> SimulationContext:
+def load_simulation_context(
+    cfg: dict[str, Any] | None = None,
+    *,
+    scene_xml_override: Path | None = None,
+) -> SimulationContext:
     """Load the 3D scene and measurement surface mesh for ray tracing."""
     import mitsuba as mi
     import sionna.rt as rt
@@ -51,7 +55,8 @@ def load_simulation_context(cfg: dict[str, Any] | None = None) -> SimulationCont
     paths = cfg["paths"]
     dom = cfg["domain"]
 
-    scene = rt.load_scene(str(paths["scene_xml"]), merge_shapes=False)
+    scene_xml_path = Path(scene_xml_override) if scene_xml_override is not None else paths["scene_xml"]
+    scene = rt.load_scene(str(scene_xml_path), merge_shapes=False)
     meas_surface = mi.load_dict(
         {"type": "ply", "filename": str(paths["meas_surface_ply"]), "face_normals": True}
     )
@@ -118,6 +123,8 @@ def trace_cells_for_earfcn(
     rt_overrides: dict[str, Any] | None = None,
     batch_size: int | None = None,
     verbose: bool = False,
+    *,
+    material_state: dict[str, Any] | None = None,
 ) -> np.ndarray:
     """Ray-trace a set of cells at one EARFCN and return (N, ny, nx) linear path gains."""
     import sionna.rt as rt
@@ -145,7 +152,13 @@ def trace_cells_for_earfcn(
     )
     chunks: list[np.ndarray] = []
 
-    configure_scene_rf(ctx.scene, freq_hz, ctx.cfg["rf"], scene_cfg=ctx.cfg.get("scene"))
+    configure_scene_rf(
+        ctx.scene,
+        freq_hz,
+        ctx.cfg["rf"],
+        scene_cfg=ctx.cfg.get("scene"),
+        material_state=material_state,
+    )
     # Build extended Mitsuba scene once per EARFCN after RF frequency configuration
     earfcn_mod_scene = extend_scene_with_mesh(ctx.scene.mi_scene, ctx.meas_surface)
     n_total = len(cells_df)
@@ -207,10 +220,23 @@ def _run_earfcn_worker_in_process(
     out_npy: Path,
     batch_size: int | None,
     rt_overrides: dict[str, Any] | None,
+    material_state_path: Path | None = None,
 ) -> None:
     """Trace all cells of a single EARFCN inside a clean process and save to out_npy."""
     cells_df = pd.read_parquet(cells_path)
-    ctx = load_simulation_context(cfg)
+    mat_state = None
+    scene_xml_override = None
+    if material_state_path is not None:
+        from src.materials.state import load_material_state
+
+        mat_state = load_material_state(Path(material_state_path))
+        rel_xml = mat_state.get("scene_xml_rel")
+        if rel_xml:
+            cand = cfg["paths"]["outputs_dir"] / rel_xml
+            if cand.exists():
+                scene_xml_override = cand
+
+    ctx = load_simulation_context(cfg, scene_xml_override=scene_xml_override)
     try:
         pg_stack = trace_cells_for_earfcn(
             ctx,
@@ -219,6 +245,7 @@ def _run_earfcn_worker_in_process(
             rt_overrides=rt_overrides,
             batch_size=batch_size,
             verbose=True,
+            material_state=mat_state,
         )
     finally:
         del ctx
@@ -277,6 +304,7 @@ def _trace_earfcn_in_subprocess(
     explicit_config_path: Path | None = None,
     experiment_mode: bool = False,
     retry_counter: list[int] | None = None,
+    material_state_path: Path | None = None,
 ) -> np.ndarray:
     """Trace an EARFCN using isolated single-solver-call subprocesses (safe under diffraction=True)."""
     child_env = build_worker_env(
@@ -330,6 +358,8 @@ def _trace_earfcn_in_subprocess(
             cmd.extend(["--worker-assets", json.dumps(assets)])
         if rt_overrides:
             cmd.extend(["--rt-overrides", json.dumps(rt_overrides)])
+        if material_state_path is not None:
+            cmd.extend(["--material-state", str(Path(material_state_path).resolve())])
 
         try:
             sys.stdout.flush()
@@ -408,6 +438,7 @@ def run_simulation(
     explicit_config_path: Path | None = None,
     experiment_mode: bool = False,
     retry_counter: list[int] | None = None,
+    material_state_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run multi-band Sionna RT over configured Operator A EARFCNs and persist per-cell path gains."""
     cfg = cfg or load_config()
@@ -481,9 +512,21 @@ def run_simulation(
                 explicit_config_path=explicit_config_path,
                 experiment_mode=experiment_mode,
                 retry_counter=retry_counter,
+                material_state_path=material_state_path,
             )
         else:
-            ctx = load_simulation_context(cfg)
+            mat_state = None
+            scene_xml_override = None
+            if material_state_path is not None:
+                from src.materials.state import load_material_state
+
+                mat_state = load_material_state(Path(material_state_path))
+                rel_xml = mat_state.get("scene_xml_rel")
+                if rel_xml:
+                    cand = cfg["paths"]["outputs_dir"] / rel_xml
+                    if cand.exists():
+                        scene_xml_override = cand
+            ctx = load_simulation_context(cfg, scene_xml_override=scene_xml_override)
             try:
                 pg_stack = trace_cells_for_earfcn(
                     ctx,
@@ -492,6 +535,7 @@ def run_simulation(
                     rt_overrides=rt_overrides,
                     batch_size=eff_batch,
                     verbose=True,
+                    material_state=mat_state,
                 )
             finally:
                 del ctx
@@ -579,6 +623,7 @@ def run_simulation(
         "total_cells": int(len(manifest_df)),
         "earfcns": earfcn_summaries,
         "output_dir": str(out_dir),
+        "material_state_path": str(material_state_path) if material_state_path is not None else None,
     }
     summary_path = out_dir / "sim_summary.json"
     with summary_path.open("w", encoding="utf-8") as f:
@@ -614,6 +659,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--worker-assets", help=argparse.SUPPRESS)
     parser.add_argument("--worker-config", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--rt-overrides", type=str, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--material-state", type=Path, default=None, help=argparse.SUPPRESS)
     return parser.parse_args()
 
 
@@ -629,6 +675,7 @@ if __name__ == "__main__":
             out_npy=args.worker_out,
             batch_size=args.batch_size,
             rt_overrides=worker_overrides,
+            material_state_path=args.material_state,
         )
     else:
         overrides = {"diffuse_reflection": True} if args.diffuse else None

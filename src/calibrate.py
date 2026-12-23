@@ -103,6 +103,7 @@ def _trace_and_score_stage(
     min_sim: float,
     feeder_loss: float,
     batch_size: int = 96,
+    material_state_path: Path | None = None,
 ) -> list[list[dict[str, Any]]]:
     """Batch virtual TX candidates per EARFCN in isolated single-call GPU worker subprocesses."""
     by_earfcn: dict[int, list[int]] = {}
@@ -139,6 +140,7 @@ def _trace_and_score_stage(
                 batch_size=batch_size,
                 rt_overrides=rt_search,
                 explicit_config_path=cfg["paths"].get("fit_snapshot"),
+                material_state_path=material_state_path,
             )
         finally:
             tmp_pg.unlink(missing_ok=True)
@@ -378,6 +380,7 @@ def run_calibration(
     roof_z_override: dict[Any, float] | Callable[[pd.DataFrame], dict[Any, float]] | None = None,
     stage_tracer: Callable[..., list[list[dict[str, Any]]]] | None = None,
     full_simulator: Callable[..., dict[str, Any]] | None = None,
+    material_state_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run mentor-bounded per-sector geometry/tilt and per-cell power calibration."""
     cfg = cfg or load_config()
@@ -561,6 +564,10 @@ def run_calibration(
     t_search0 = time.perf_counter()
     tuned_sectors = 0
     tracer_fn = stage_tracer if stage_tracer is not None else _trace_and_score_stage
+    if material_state_path is not None:
+        from functools import partial
+        tracer_fn = partial(tracer_fn, material_state_path=material_state_path)
+        rt_search["samples_per_tx"] = int(cfg["ray_tracing"]["samples_per_tx"])
 
     if active_specs:
         # Stage A1: Coarse azimuth sweep across all active sectors (batched per EARFCN)
@@ -676,6 +683,8 @@ def run_calibration(
     worker_args = {}
     if fit_scanner_df is not None and full_simulator is None:
         worker_args = dict(explicit_config_path=cfg["paths"]["fit_snapshot"], experiment_mode=True)
+    if material_state_path is not None:
+        worker_args["material_state_path"] = material_state_path
     sim_fn(cfg=cfg, save_dir=cal_dir, cells_df_override=cal_cells, **worker_args)
 
     # Stage C: Per-cell bounded RS power calibration (+-2.0 dBm) using train/fit split only

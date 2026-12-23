@@ -477,12 +477,15 @@ class SionnaMaterialEvaluator:
             freq_hz, rt_run = self._setup_carrier(earfcn, tx_df, seed=seed)
             total_rays += int(len(tx_df)) * int(rt_run["samples_per_tx"])
 
-            if categories_by_group is not None:
+            # Compare every finalist with the same unpenalized MAE, including
+            # continuous candidates whose training objective is smoothed.
+            if categories_by_group is not None or not apply_penalty:
                 resolved = resolve_per_carrier_properties(
                     group_ids=self.group_ids,
                     earfcns=[earfcn],
                     prior_material=self.prior_material,
                     prior_scattering=self.prior_scattering,
+                    latent_vector=latent_z,
                     categories_by_group=categories_by_group,
                 )[str(earfcn)]
                 for mat_id, props in resolved.items():

@@ -55,7 +55,8 @@ Pipeline / Action Flags (both --kebab-case and -PascalCase are accepted):
   --simulate, -Simulate        Run full 4-EARFCN baseline ray tracing -> outputs/baseline/
   --validate, -Validate        Compute KPIs, metrics & 2D plots -> outputs/baseline/
   --calibrate, -Calibrate      Run mentor-bounded calibration -> outputs/calibrated/
-  --all, -All                  Run Prepare, BuildScene, Test, Simulate, Validate, Calibrate
+  --all, -All                  Prepare, build, simulate, validate, calibrate, fit materials (Colab), test
+  --joint, -Joint              Alternate fit-only TX and global/regional material optimization
   --gui, -Gui                  Launch interactive 3D & What-If GUI server
   --save-results               Save dated report ZIPs to mounted Colab Drive or VDT_RESULTS_DIR
   --list-runs, -ListRuns       List default and all named experiment runs
@@ -96,6 +97,7 @@ CALIBRATE=0
 GUI=0
 SAVE_RESULTS=0
 ALL=0
+JOINT=0
 LIST_RUNS=0
 TUNNEL=0
 TUNNEL_PROVIDER="auto"
@@ -144,6 +146,7 @@ while [[ $# -gt 0 ]]; do
     --calibrate|-Calibrate)     CALIBRATE=1; shift ;;
     --gui|-Gui)                 GUI=1; shift ;;
     --all|-All)                 ALL=1; shift ;;
+    --joint|-Joint)             JOINT=1; shift ;;
     --save-results)              SAVE_RESULTS=1; shift ;;
     --list-runs|-ListRuns)      LIST_RUNS=1; shift ;;
     --tunnel|-Tunnel)
@@ -604,6 +607,27 @@ if [[ "$RUN_CALIBRATE" -eq 1 ]]; then
   save_results calibration
 fi
 
+if [[ "$JOINT" -eq 1 ]]; then
+  write_step "Alternating TX calibration and global/regional material optimization"
+  (cd "$ROOT" && "$VENV_PY" -m src.materials.joint)
+  save_results joint
+elif [[ "$ALL" -eq 1 && "${VDT_COLAB:-0}" == 1 ]]; then
+  (
+    cd "$ROOT"
+    write_step "Preparing material optimization (baseline transmitters)"
+    "$VENV_PY" -m src.materials prepare --tx-source baseline
+    "$VENV_PY" -m src.materials ablation
+    "$VENV_PY" -m src.materials smoke
+    for method in bo adam lbfgsb pso pso_adam bo_categorical; do
+      write_step "Optimizing materials ($method)"
+      "$VENV_PY" -m src.materials fit --method "$method"
+    done
+    write_step "Scoring material finalists and control on inner validation"
+    "$VENV_PY" -m src.materials finalize --score-production
+  )
+  save_results materials
+fi
+
 if [[ "$RUN_TEST" -eq 1 ]]; then
   if [[ -d "$TESTS" ]] && compgen -G "$TESTS/test_*.py" >/dev/null; then
     write_step "Running physics & geometry tests (pytest)"
@@ -690,7 +714,7 @@ if [[ "$GUI" -eq 1 ]]; then
   fi
 fi
 
-if [[ "$SAVE_RESULTS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+if [[ "$JOINT" -eq 0 && "$SAVE_RESULTS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
       "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 && "$GUI" -eq 0 ]]; then
   printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --list-runs, or --gui.${C_RESET}\n"
 fi

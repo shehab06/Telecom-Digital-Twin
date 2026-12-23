@@ -9,6 +9,7 @@ param(
     [switch]$Calibrate,
     [switch]$Gui,
     [switch]$All,
+    [switch]$Joint,
     [switch]$ListRuns,
     [string]$RunName = "",
     [string]$Config = "",
@@ -29,7 +30,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $pipeline = @()
-foreach ($name in "Setup","Prepare","BuildScene","Simulate","Validate","Calibrate","Test","All","ListRuns","Gui") {
+if ($Joint -and !$All) { throw 'Use -All -Joint to run alternating calibration on Colab.' }
+foreach ($name in "Setup","Prepare","BuildScene","Simulate","Validate","Calibrate","Test","All","Joint","ListRuns","Gui") {
     if ($PSBoundParameters[$name]) { $pipeline += "-$name" }
 }
 if ($Stop -or $Status) {

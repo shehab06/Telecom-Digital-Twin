@@ -23,13 +23,14 @@ def destination():
 
 
 def files(root):
-    for folder in ("baseline", "calibrated", "whatif", "runs", "phase2", "split_comparison"):
+    for folder in ("baseline", "calibrated", "whatif", "runs", "phase2", "split_comparison", "materials"):
         base = root / "outputs" / folder
         for parent, dirs, names in os.walk(base):
             dirs[:] = [d for d in dirs if d not in {"traces", "processed", "scene"}]
             for name in names:
                 path = Path(parent) / name
-                if not name.startswith(".") and path.suffix.lower() in EXTENSIONS:
+                history = "materials" in path.relative_to(root / "outputs").parts and path.suffix == ".jsonl"
+                if not name.startswith(".") and (path.suffix.lower() in EXTENSIONS or history):
                     yield path
     for path in (root / "results").glob("*/runs/**/*"):
         if path.is_file() and path.suffix.lower() in EXTENSIONS:

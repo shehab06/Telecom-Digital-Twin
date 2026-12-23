@@ -46,6 +46,60 @@ from src.materials.state import (
 )
 
 
+def test_colab_material_comparison_and_export(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from zipfile import ZipFile
+    from src import save_results
+    from src.materials import __main__ as cli, forward
+
+    root = tmp_path / "outputs" / "materials"
+    shared = root / "shared"
+    (shared / "scene").mkdir(parents=True)
+    (shared / "scene" / "mesh.json").write_text("{}")
+    inputs = {"group_ids": ["g0"], "tx_source": "baseline",
+              "split": {"split_sha256": "a"}, "partition": {"scene_sha256": "b"}}
+    (shared / "inputs.json").write_text(json.dumps(inputs))
+    calls = []
+
+    class Panel:
+        val_by_e = {6250: True}
+
+        def __init__(self, cfg, **kwargs):
+            assert kwargs["mat_cfg"]["search"]["samples_per_tx"] is None
+
+        def evaluate_val(self, z, *, seed):
+            calls.append(seed)
+            return EvalResult(0, val_j=10 - z[0], hit_rate_pct=80)
+
+        def evaluate_val_cats(self, categories, *, seed):
+            assert categories == {"g0": "brick"}
+            calls.append(seed)
+            return EvalResult(0, val_j=9.5, hit_rate_pct=80)
+
+    monkeypatch.setattr(forward, "SionnaMaterialEvaluator", Panel)
+    monkeypatch.setattr(cli, "load_config", lambda **kw: {"paths": {"materials_dir": root}})
+    monkeypatch.setattr(cli, "_resolve_tx_table", lambda *_: (None, "baseline"))
+    monkeypatch.setattr(pd, "read_parquet", lambda *_: pd.DataFrame())
+    for method in ("control", "bo", "bo_categorical"):
+        state = build_material_state(
+            method=method, group_ids=["g0"], earfcns=[6250], prior_material="concrete",
+            prior_scattering=0.4, split_sha256="a", scene_sha256="b", tx_source="baseline",
+            latent_vector=[float(method == "bo"), 0, 0] if method != "bo_categorical" else None,
+            categories_by_group={"g0": "brick"} if method == "bo_categorical" else None,
+        )
+        save_material_state(state, root / method / "state.json")
+    (root / "bo" / "trials.jsonl").write_text("{}\n")
+    args = Namespace(run_name=None, methods=["bo", "bo_categorical"], score_production=True)
+    assert cli.cmd_finalize(args)["winner"] == "bo"
+    assert calls == [42, 43] * 3
+    save_results.export(tmp_path, tmp_path, "remote")
+    with ZipFile(next(tmp_path.glob("*.zip"))) as archive:
+        assert "outputs/materials/comparison.csv" in archive.namelist()
+        assert "outputs/materials/bo/trials.jsonl" in archive.namelist()
+        assert "outputs/materials/control/production_scores.json" in archive.namelist()
+        assert "outputs/materials/shared/scene/mesh.json" not in archive.namelist()
+
+
 def _dummy_cfg() -> dict:
     return {
         "domain": {"eval_half_m": 100.0, "cell_size_m": 10.0},

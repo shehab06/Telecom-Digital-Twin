@@ -71,7 +71,7 @@ remote 'nvidia-smi --query-gpu=name --format=csv && mkdir -p /content/twin'
 # Never include raw inputs in the recurring code upload.
 tar --exclude=__pycache__ --exclude='results/*/runs' -czf - \
     src tests web config results docs/implementation/PHASE_2_PROFILES.csv \
-    setup.sh run.sh requirements.txt tools/drive_cache.sh |
+    setup.sh run.sh requirements.txt materials/requirements.txt tools/drive_cache.sh |
     remote 'cd /content/twin && tar -xzf - && sed -i "s/\r$//" setup.sh run.sh'
 
 if ! remote 'mountpoint -q /content/drive && test -d /content/drive/MyDrive'; then
@@ -89,28 +89,34 @@ for ((i=0; i<${#manifest[@]}; i+=2)); do
 done
 echo "Dataset ready."
 remote "cd /content/twin && if [[ $setup == 1 || ! -x .venv/bin/python ]] || ! sha256sum -c .dependencies >/dev/null 2>&1; then
-    bash setup.sh --skip-data --skip-cloudflared && sha256sum requirements.txt setup.sh > .dependencies
+    bash setup.sh --skip-data --skip-cloudflared && sha256sum requirements.txt materials/requirements.txt setup.sh > .dependencies
 fi"
 run_pipeline() {
-    remote bash -c 'cd /content/twin && exec bash run.sh "$@"' twin "$@"
+    remote bash -c 'cd /content/twin && export VDT_COLAB=1 && exec bash run.sh "$@"' twin "$@"
 }
-if (( !gui )); then
-    run_pipeline "${pipeline[@]}"
-elif (( all || setup || reports )) || [[ " $* " == *" -Prepare "* || " $* " == *" -BuildScene "* || " $* " == *" -Test "* ]]; then
-    run_pipeline "${pipeline[@]}"
+pipeline_rc=0
+if (( !gui || all || setup || reports )) || [[ " $* " == *" -Prepare "* || " $* " == *" -BuildScene "* || " $* " == *" -Test "* ]]; then
+    run_pipeline "${pipeline[@]}" || pipeline_rc=$?
+fi
+if (( pipeline_rc )); then
+    (( all )) || exit "$pipeline_rc"
+    echo "Pipeline failed (exit $pipeline_rc). Attempting to download partial results." >&2
 fi
 if (( reports )); then
-    archive="outputs/colab/$session-$(date -u +%Y%m%d-%H%M%S).zip"
+    suffix=""
+    if (( pipeline_rc )); then suffix="-incomplete"; fi
+    archive="outputs/colab/$session-$(date -u +%Y%m%d-%H%M%S)$suffix.zip"
     remote 'cd /content/twin && export_dir=$(mktemp -d) && VDT_RESULTS_DIR="$export_dir" .venv/bin/python src/save_results.py remote && mv "$export_dir"/*.zip /content/twin-report.zip && rmdir "$export_dir"'
     colab download -s "$session" /content/twin-report.zip "$archive.partial"
     mv "$archive.partial" "$archive"
     echo "Downloaded $archive"
 fi
+if (( pipeline_rc )); then exit "$pipeline_rc"; fi
 if (( gui )); then
     # Keep the unauthenticated GUI private: forward only the local loopback port.
     gui_args=()
     for arg in "${pipeline[@]}"; do
-        case $arg in -All|-Setup|-Test|-Prepare|-BuildScene|-Simulate|-Validate|-Calibrate|-ListRuns) continue ;; esac
+        case $arg in -All|-Joint|-Setup|-Test|-Prepare|-BuildScene|-Simulate|-Validate|-Calibrate|-ListRuns) continue ;; esac
         gui_args+=("$arg")
     done
     printf -v command ' %q' bash run.sh -Gui --host 127.0.0.1 --port 8000 "${gui_args[@]}"

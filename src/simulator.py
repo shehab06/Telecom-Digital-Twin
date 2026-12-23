@@ -633,7 +633,7 @@ def run_simulation(
     return summary
 
 
-_WORKER_ASSETS = ("scene_dir", "scene_xml", "meas_surface_ply", "processed_dir",
+_WORKER_ASSETS = ("outputs_dir", "scene_dir", "scene_xml", "meas_surface_ply", "processed_dir",
                   "cells_parquet", "outdoor_mask_npy")
 
 

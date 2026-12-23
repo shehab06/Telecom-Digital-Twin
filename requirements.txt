@@ -27,3 +27,4 @@ uvicorn[standard]>=0.32.0
 
 # Testing
 pytest>=8.0.0
+-r materials/requirements.txt

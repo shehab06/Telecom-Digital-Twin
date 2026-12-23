@@ -43,6 +43,16 @@ vienna_digital_twin/
 └── run.ps1                     # PowerShell launcher for Google Colab
 ```
 
+## Joint transmitter and material calibration
+
+Run `python -m src.materials.joint` locally after preparing the data and building the scene. On Colab use `.\run.ps1 -All -Joint` to replace the six independent material fits with this experiment. Plain `-All` retains the original benchmark. Each joint experiment creates a new timestamped folder under the active run's `materials/joint/`.
+
+The experiment clusters **all** buildings into six groups by default. Seeded K-means uses standardized centroid coordinates (double weight), roof height, log footprint area, neighbors within 100 m and log distance to the nearest fit observation. Groups can be geographically disconnected. The global fit ties all six groups to one parameter triplet on the same mesh. The regional swarm starts with that triplet repeated for every group.
+
+Each cycle fits bounded TX changes from the original inventory using only fit rows, with the previous selected materials. Calibration uses coarse then fine azimuth, height and tilt search, followed by power correction. Global PSO and regional PSO follow. Selection retains the lowest inner-validation MAE among the incumbent, TX update and material candidates. The default search panel includes up to two fit-supported transmitters per carrier. This is an exploratory panel score, with no holdout evaluation or automatic deployment. The loop stops after three cycles or improvement of at most 0.05 dB.
+
+For a smaller control-only GPU test, run `python -m src.materials.joint --sweep-only --samples 25000 50000 --depths 2 3`. Omit `--sweep-only` to include fitting. The sample and depth lists set the **evaluation** grid (defaults 250000 and 500000 rays per transmitter, depths 3 and 5). Fitting uses `material_optimization.search` in the active configuration. The sweep uses matched validation seeds and fixed parameters for each stage. Inspect `sweep.csv` for MAE, hit rate and time, `groups.csv` for membership, `experiment.json` for the panel and split, and `history.json` and `selected_cells.csv` for the alternating run.
+
 ## Google Colab from PowerShell
 
 Run the pipeline from Windows without opening a notebook. PowerShell uses Ubuntu WSL for [Google's Colab CLI](https://github.com/googlecolab/google-colab-cli) and file transfer. Only the Colab VM runs the project, including setup, simulation, calibration and pytest. There is no local fallback.
@@ -58,7 +68,9 @@ On first use, the launcher installs the CLI under your WSL home directory. Follo
 
 The first run caches the five inputs as compressed files under **My Drive → Telecom-Digital-Twin → dataset**. Keep the originals in your checkout. A new VM restores matching files from Drive, verifies their SHA-256 checksums and decompresses them on the VM. An existing VM can populate Drive from its own matching files. Only missing, changed or corrupt inputs are uploaded from your PC. Changing the workbook does not resend the city rasters. Old versions remain in Drive until you remove them. Code and configs sync separately. Re-run `-All` after changing inputs.
 
-The runner downloads a dated report ZIP to `outputs/colab/` after successful simulation, validation or calibration. Grids, scenes and ray caches stay on the VM and disappear when it stops. A new `-All` session stops automatically on exit unless you specify `-KeepSession`. **Existing and step-by-step sessions stay active and can consume credits until stopped.**
+On Colab, `-All` also runs material optimization after calibration and before tests. It starts fresh using baseline transmitters, keeping the calibration comparison independent. BO, Adam, L-BFGS-B, PSO, PSO → Adam and categorical BO run sequentially. Expect substantially more GPU time. The control and finalists are scored on the inner validation panel at the configured production ray count with matched seeds. The holdout stays locked and the pipeline does not apply the winner to the baseline.
+
+The runner downloads a dated report ZIP to `outputs/colab/` after successful simulation, validation or calibration. For `-All`, open `outputs/materials/comparison.csv` or `comparison.json` inside the ZIP. Named runs use `outputs/runs/<name>/materials/`. Each method includes its state, summary, history and validation scores. If the pipeline returns an error, the runner tries to download an `-incomplete.zip` before exiting. A disconnected VM may prevent recovery. Grids, scenes and ray caches stay on the VM and disappear when it stops. A new `-All` session stops automatically on exit unless you specify `-KeepSession`. **Existing and step-by-step sessions stay active and can consume credits until stopped.**
 
 Enter Google's one-time code only in the requesting terminal. The WSL launcher uses Windows DPAPI to encrypt the saved Colab login for your Windows user under `~/.local/share/telecom-colab/keyring/` in Ubuntu. An explicit `PYTHON_KEYRING_BACKEND` overrides this default.
 

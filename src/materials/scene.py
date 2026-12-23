@@ -224,6 +224,33 @@ def select_building_groups(
     return df, group_ids
 
 
+def cluster_buildings(buildings: pd.DataFrame, fit_obs: pd.DataFrame, n_regions: int, seed: int):
+    """Partition all buildings by location, morphology and proximity to fit measurements."""
+    from scipy.spatial import cKDTree
+    from sklearn.cluster import KMeans
+    from sklearn.preprocessing import StandardScaler
+
+    if not 1 <= n_regions <= len(buildings) or not buildings.building_id.is_unique:
+        raise ValueError("Need unique buildings and at least one per region")
+    if fit_obs.empty or not fit_obs["split"].eq("fit").all():
+        raise ValueError("Clustering requires fit observations only")
+    df = buildings.sort_values("building_id").reset_index(drop=True)
+    xy = df[["centroid_x", "centroid_y"]].to_numpy(float)
+    df["neighbors_100m"] = cKDTree(xy).query_ball_point(xy, 100, return_length=True) - 1
+    df["fit_distance_m"] = cKDTree(fit_obs[["local_x", "local_y"]]).query(xy)[0]
+    features = np.column_stack((xy, df.roof_height_m, np.log1p(df.area_m2),
+                                df.neighbors_100m, np.log1p(df.fit_distance_m)))
+    # Prefer nearby buildings without forcing dissimilar blocks into one material.
+    scaled = StandardScaler().fit_transform(features)
+    scaled[:, :2] *= 2
+    labels = KMeans(n_clusters=n_regions, random_state=seed, n_init=10).fit_predict(scaled)
+    if len(np.unique(labels)) != n_regions:
+        raise ValueError("Too few distinct building features for requested regions")
+    groups = [f"g{i}" for i in range(n_regions)]
+    df["group_id"] = [groups[i] for i in labels]
+    return df, groups
+
+
 def export_partitioned_scene(
     *,
     buildings_ply: Path,

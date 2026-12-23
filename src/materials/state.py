@@ -61,7 +61,7 @@ def _sigmoid(x: float) -> float:
     return z / (1.0 + z)
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any]) -> Path:
+def atomic_write_json(path: Path, payload: dict[str, Any] | list[dict[str, Any]]) -> Path:
     """Atomically write JSON with UTF-8 encoding."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

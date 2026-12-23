@@ -516,7 +516,8 @@ def test_cache_identity_invalidation_and_reuse(tmp_path: Path) -> None:
     assert seed_ctx.identity != base_ctx.identity
     assert can_reuse_completed(base_ctx.run_dir, seed_ctx.identity) is False
 
-    # 3) Changed rt_overrides invalidates identity
+    # 3) Change the effective depth even when the default profile changes.
+    baseline = yaml.safe_load(base_ctx.config_snapshot_path.read_text(encoding="utf-8"))
     rt_ctx = create_trial(
         TrialSpec(
             run_id="cache_rt",
@@ -525,7 +526,7 @@ def test_cache_identity_invalidation_and_reuse(tmp_path: Path) -> None:
             custom_processed_dir=proc_dir,
             cells_df=cells_df,
             material_vector=[5.31, 0.0326, 0.4],
-            rt_overrides={"max_depth": 3},
+            rt_overrides={"max_depth": baseline["ray_tracing"]["max_depth"] + 1},
             rt_seed=42,
             batch_size=16,
             split_hash="split-hash-v1",

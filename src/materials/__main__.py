@@ -38,6 +38,7 @@ from src.materials.state import (
     atomic_write_json,
     build_material_state,
     file_sha256,
+    load_material_state,
     save_material_state,
     validate_material_library,
 )
@@ -390,7 +391,7 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             resume=bool(args.resume),
         )
 
-    # Save portable state.json, summary.json, and production_scores.json for finalize
+    # Production scoring is a separate pass over the saved finalists.
     if method == "bo_categorical":
         state = build_material_state(
             method=method,
@@ -429,6 +430,42 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def _score_production(cfg: dict, mat_cfg: dict, methods: list[str]) -> None:
+    from src.materials.forward import SionnaMaterialEvaluator
+
+    root = cfg["paths"]["materials_dir"]
+    shared = root / "shared"
+    inputs = json.loads((shared / "inputs.json").read_text(encoding="utf-8"))
+    cells, _ = _resolve_tx_table(cfg, inputs)
+    evaluator = SionnaMaterialEvaluator(
+        cfg, scene_xml_path=shared / "scene" / "scene.xml",
+        obs_df=pd.read_parquet(shared / "observations.parquet"),
+        cells_df=cells, group_ids=inputs["group_ids"],
+        mat_cfg={**mat_cfg, "search": {**mat_cfg["search"], "samples_per_tx": None}},
+    )
+    if not evaluator.val_by_e:
+        raise ValueError("No inner-validation observations on the material panel.")
+
+    for method in ["control", *methods]:
+        state = load_material_state(root / method / "state.json")
+        if (state["split_sha256"] != inputs["split"]["split_sha256"]
+                or state["scene_sha256"] != inputs["partition"]["scene_sha256"]
+                or state["group_ids"] != inputs["group_ids"]
+                or state["tx_source"] != inputs["tx_source"]):
+            raise ValueError(f"{method} state does not match the prepared material experiment")
+        scores = []
+        for seed in mat_cfg["acceptance"]["seeds"]:
+            print(f"[validation] {method}, seed={seed}", flush=True)
+            if state["categories_by_group"] is not None:
+                result = evaluator.evaluate_val_cats(state["categories_by_group"], seed=seed)
+            else:
+                result = evaluator.evaluate_val(np.asarray(state["latent_vector"]), seed=seed)
+            if not np.isfinite([result.val_j, result.hit_rate_pct]).all():
+                raise ValueError(f"Invalid validation scores for {method}, seed={seed}")
+            scores.append({"seed": seed, "j_db": result.val_j, "hit_rate_pct": result.hit_rate_pct})
+        atomic_write_json(root / method / "production_scores.json", scores)
+
+
 def cmd_finalize(args: argparse.Namespace) -> dict[str, Any]:
     cfg = load_config(run_name=args.run_name)
     mat_dir = cfg["paths"]["materials_dir"]
@@ -437,6 +474,8 @@ def cmd_finalize(args: argparse.Namespace) -> dict[str, Any]:
 
     entries: list[dict[str, Any]] = []
     methods = args.methods or list(MATERIAL_METHODS)
+    if getattr(args, "score_production", False):
+        _score_production(cfg, mat_cfg, methods)
     ctrl_scores_path = mat_dir / "control" / "production_scores.json"
     ctrl_scores = json.loads(ctrl_scores_path.read_text(encoding="utf-8")) if ctrl_scores_path.exists() else []
 
@@ -458,7 +497,10 @@ def cmd_finalize(args: argparse.Namespace) -> dict[str, Any]:
         entries.append({**summary, "method": m, "tx_source": state.get("tx_source", "baseline"), "acceptance": acc})
 
     winner = select_winning_method(entries)
-    json_path, csv_path = write_comparison_artifacts(mat_dir, entries, winner=winner, holdout_unlocked=False)
+    json_path, csv_path = write_comparison_artifacts(
+        mat_dir, entries, winner=winner, holdout_unlocked=False,
+        control_entry={"production_scores": ctrl_scores} if ctrl_scores else None,
+    )
     print(f"Finalized {len(entries)} methods -> {json_path} | winner={winner['method'] if winner else 'control'}")
     return {"winner": winner["method"] if winner else "control", "json_path": str(json_path), "csv_path": str(csv_path)}
 
@@ -490,6 +532,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sn = sub.add_parser("finalize", help="Compare completed runs and enforce acceptance gate.")
     sn.add_argument("--run-name", type=str, default=None)
+    sn.add_argument("--score-production", action="store_true",
+                    help="Re-evaluate control and finalists at production fidelity on inner validation.")
     sn.add_argument("--methods", nargs="+", choices=MATERIAL_METHODS, default=None)
     sn.set_defaults(func=cmd_finalize)
 

@@ -24,15 +24,8 @@ if __package__ is None or __package__ == "":
 
 from src.config import load_config, resolve_material_optimization_config
 from src.materials import MATERIAL_METHODS
-from src.materials.observations import prepare_observations
 from src.materials.report import evaluate_acceptance_gate, select_winning_method, write_comparison_artifacts
-from src.materials.scene import (
-    export_partitioned_scene,
-    load_building_index,
-    rank_buildings_by_path_attribution,
-    rank_buildings_by_proximity_residuals,
-    select_building_groups,
-)
+from src.materials.prepare import prepare_inputs, resolve_tx_table
 from src.materials.state import (
     NINE_CATEGORY_LIBRARY,
     atomic_write_json,
@@ -42,20 +35,6 @@ from src.materials.state import (
     save_material_state,
     validate_material_library,
 )
-
-
-def _resolve_tx_table(cfg: dict[str, Any], mat_cfg: dict[str, Any]) -> tuple[pd.DataFrame, str]:
-    tx_src = str(mat_cfg.get("tx_source", "baseline"))
-    paths = cfg["paths"]
-    if tx_src == "calibrated":
-        cal_cells = paths["calibrated_dir"] / "calibrated_cells_4km.parquet"
-        if not cal_cells.exists():
-            raise FileNotFoundError(
-                f"tx_source='calibrated' requested, but {cal_cells} does not exist. "
-                "Run fit-only calibration first."
-            )
-        return pd.read_parquet(cal_cells), "calibrated"
-    return pd.read_parquet(paths["cells_parquet"]), "baseline"
 
 
 def cmd_prepare(args: argparse.Namespace) -> dict[str, Any]:
@@ -72,78 +51,7 @@ def cmd_prepare(args: argparse.Namespace) -> dict[str, Any]:
     if args.radius_m is not None:
         obs_cfg["radius_m"] = None if args.radius_m < 0 else float(args.radius_m)
 
-    cells_df, tx_source = _resolve_tx_table(cfg, mat_cfg)
-    scanner_df = pd.read_parquet(paths["scanner_parquet"])
-    rows_df, obs_df, split_meta = prepare_observations(
-        scanner_df,
-        cells_df,
-        cfg,
-        validation_fraction=float(obs_cfg["validation_fraction"]),
-        seed=int(mat_cfg["seed"]),
-        min_samples=int(obs_cfg["min_samples"]),
-        sensitivity_counts=list(obs_cfg["sensitivity_counts"]),
-    )
-
-    shared_dir = paths["materials_dir"] / "shared"
-    shared_dir.mkdir(parents=True, exist_ok=True)
-    rows_df.to_parquet(shared_dir / "split.parquet", index=False)
-    obs_df.to_parquet(shared_dir / "observations.parquet", index=False)
-
-    # Load building index & select influential groups
-    bldg_index_path = paths["scene_dir"] / "building_index.parquet"
-    bldg_index = load_building_index(bldg_index_path)
-    fit_obs = obs_df[obs_df["split"] == "fit"].reset_index(drop=True)
-    radius_m = obs_cfg["radius_m"]
-    max_groups = int(sel_cfg["max_groups"])
-
-    if str(sel_cfg.get("mode", "paths")) == "paths":
-        ranked, attr_meta = rank_buildings_by_path_attribution(
-            cfg, bldg_index, fit_obs, cells_df, radius_m=radius_m, seed=int(mat_cfg["seed"])
-        )
-    else:
-        ranked = rank_buildings_by_proximity_residuals(bldg_index, fit_obs, radius_m=radius_m)
-        attr_meta = {"mode": "proximity_residual", "links_used": int(len(fit_obs))}
-
-    groups_df, group_ids = select_building_groups(ranked, max_groups=max_groups, radius_m=radius_m)
-    groups_df.to_parquet(shared_dir / "groups.parquet", index=False)
-
-    part_manifest = export_partitioned_scene(
-        buildings_ply=paths["scene_dir"] / "buildings.ply",
-        terrain_ply=paths["scene_dir"] / "terrain.ply",
-        groups_df=groups_df,
-        group_ids=group_ids,
-        scene_cfg=cfg["scene"],
-        out_scene_dir=shared_dir / "scene",
-    )
-
-    # Write concrete partition control state.json
-    ctrl_state = build_material_state(
-        method="control",
-        group_ids=group_ids,
-        earfcns=[int(e) for e in cfg["rf"]["earfcns"]],
-        prior_material=str(cfg["scene"]["building_material"]),
-        prior_scattering=float(cfg["scene"]["building_scattering_coefficient"]),
-        latent_vector=[0.0] * (3 * len(group_ids)),
-        scene_xml_rel="materials/shared/scene/scene.xml",
-        split_sha256=split_meta["split_sha256"],
-        tx_source=tx_source,
-        scene_sha256=part_manifest["scene_sha256"],
-        tx_sha256=file_sha256(paths["cells_parquet"]) if tx_source == "baseline" else "",
-    )
-    save_material_state(ctrl_state, paths["materials_dir"] / "control" / "state.json")
-
-    inputs_meta = {
-        "run_name": cfg.get("run_name") or "default",
-        "tx_source": tx_source,
-        "resolved_config": mat_cfg,
-        "split": split_meta,
-        "attribution": attr_meta,
-        "group_ids": group_ids,
-        "partition": part_manifest,
-    }
-    atomic_write_json(shared_dir / "inputs.json", inputs_meta)
-    print(f"Prepared materials experiment at {shared_dir} | groups={group_ids} | mode={attr_meta['mode']}")
-    return inputs_meta
+    return prepare_inputs(cfg, mat_cfg, pd.read_parquet(paths["scanner_parquet"]))
 
 
 def cmd_ablation(args: argparse.Namespace) -> dict[str, Any]:
@@ -196,7 +104,6 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
     from src.materials.adam import run_adam
     from src.materials.bayes import run_categorical_bo, run_continuous_bo
     from src.materials.forward import SionnaMaterialEvaluator
-    from src.materials.lbfgsb import run_lbfgsb
     from src.materials.pso import run_pso
     from src.materials.pso_adam import run_pso_adam
     from src.materials.state import latent_bounds_for_groups
@@ -234,7 +141,14 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
     group_ids = list(inputs["group_ids"])
     tx_source = str(inputs.get("tx_source", "baseline"))
     obs_df = pd.read_parquet(shared_dir / "observations.parquet")
-    cells_df, _ = _resolve_tx_table(cfg, {"tx_source": tx_source})
+    cells_df, _ = resolve_tx_table(cfg, {"tx_source": tx_source})
+    tx_path = (cfg["paths"]["calibrated_dir"] / "calibrated_cells_4km.parquet"
+               if tx_source == "calibrated" else cfg["paths"]["cells_parquet"])
+    tx_hash = file_sha256(tx_path)
+    if inputs.get("frozen_tx_sha256", tx_hash) != tx_hash:
+        raise ValueError("Transmitter inventory changed after material preparation")
+    if inputs.get("attribution", {}).get("mode") == "regions":
+        mat_cfg = inputs["resolved_config"]
     scene_xml = shared_dir / "scene" / "scene.xml"
 
     out_dir = mat_dir / method
@@ -314,6 +228,8 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             resume=bool(args.resume),
         )
     elif method == "lbfgsb":
+        from src.materials.lbfgsb import run_lbfgsb
+
         l_cfg = mat_cfg["lbfgsb"]
         result = run_lbfgsb(
             evaluator.evaluate_fit,
@@ -403,6 +319,7 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             scene_xml_rel="materials/shared/scene/scene.xml",
             split_sha256=inputs["split"]["split_sha256"],
             tx_source=tx_source,
+            tx_sha256=tx_hash,
             scene_sha256=inputs["partition"]["scene_sha256"],
             selected_checkpoint={"best_val_j": result.get("best_val_j")},
         )
@@ -417,6 +334,7 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             scene_xml_rel="materials/shared/scene/scene.xml",
             split_sha256=inputs["split"]["split_sha256"],
             tx_source=tx_source,
+            tx_sha256=tx_hash,
             scene_sha256=inputs["partition"]["scene_sha256"],
             selected_checkpoint={"best_val_j": result.get("best_val_j")},
         )
@@ -436,7 +354,7 @@ def _score_production(cfg: dict, mat_cfg: dict, methods: list[str]) -> None:
     root = cfg["paths"]["materials_dir"]
     shared = root / "shared"
     inputs = json.loads((shared / "inputs.json").read_text(encoding="utf-8"))
-    cells, _ = _resolve_tx_table(cfg, inputs)
+    cells, _ = resolve_tx_table(cfg, inputs)
     evaluator = SionnaMaterialEvaluator(
         cfg, scene_xml_path=shared / "scene" / "scene.xml",
         obs_df=pd.read_parquet(shared / "observations.parquet"),

@@ -78,7 +78,7 @@ def test_colab_material_comparison_and_export(tmp_path, monkeypatch):
 
     monkeypatch.setattr(forward, "SionnaMaterialEvaluator", Panel)
     monkeypatch.setattr(cli, "load_config", lambda **kw: {"paths": {"materials_dir": root}})
-    monkeypatch.setattr(cli, "_resolve_tx_table", lambda *_: (None, "baseline"))
+    monkeypatch.setattr(cli, "resolve_tx_table", lambda *_: (None, "baseline"))
     monkeypatch.setattr(pd, "read_parquet", lambda *_: pd.DataFrame())
     for method in ("control", "bo", "bo_categorical"):
         state = build_material_state(

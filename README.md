@@ -53,6 +53,44 @@ Each cycle fits bounded TX changes from the original inventory using only fit ro
 
 For a smaller control-only GPU test, run `python -m src.materials.joint --sweep-only --samples 25000 50000 --depths 2 3`. Omit `--sweep-only` to include fitting. The sample and depth lists set the **evaluation** grid (defaults 250000 and 500000 rays per transmitter, depths 3 and 5). Fitting uses `material_optimization.search` in the active configuration. The sweep uses matched validation seeds and fixed parameters for each stage. Inspect `sweep.csv` for MAE, hit rate and time, `groups.csv` for membership, `experiment.json` for the panel and split, and `history.json` and `selected_cells.csv` for the alternating run.
 
+## Colab over SSH or Linux
+
+From the repository root on a CUDA machine, start a fresh named run.
+
+```bash
+bash setup.sh
+bash run.sh --run-name vienna_mat --materials --workers 4
+```
+
+`--materials` prepares data, builds the scene, calibrates transmitters on the fit split and freezes their geometry and power. It then traces a matching concrete reference before launching BO, Adam, PSO, categorical BO and PSO–Adam. L-BFGS-B remains available through the separate Python CLI. Each fitted state gets full-network traces on all four carriers with seeds 42 and 43 by default.
+
+Every indexed building belongs to one of six spatial regions by default. Continuous methods fit permittivity, conductivity and scattering per region. Categorical BO searches nine material types. For a single shared building material, use a fresh name and add `--material-regions 1`. Ground stays fixed.
+
+`--workers` caps concurrent Python subprocesses and defaults to 1. Simulation and calibration distribute transmitter batches within each carrier. Material fitting runs up to five independent methods at once. Production traces use the same batch scheduler after fitting finishes. Each process needs its own GPU memory. Start lower if memory is tight. A failed concurrent launch is retried alone and reduces the limit for the remaining jobs in that group.
+
+```bash
+# Include the raw simulation, validation and tests in a fresh material run
+bash run.sh --run-name vienna_full --all --materials --workers 4
+
+# Continue the first run after interruption, using fewer workers
+bash run.sh --run-name vienna_mat --materials --resume --workers 2
+
+# Open the GUI for the first run
+bash run.sh --run-name vienna_mat --gui
+```
+
+Plain `--all --workers 4` keeps the original pipeline through calibration. Existing environments created before the materials dependency was added can run `.venv/bin/python -m pip install -r materials/requirements.txt`.
+
+### Reading the material results
+
+Under `outputs/runs/vienna_mat/`, use the following files.
+
+- `paired_study/comparison.csv` shows before and after MAE and RMSE by seed and carrier. Filter by `earfcn=All` and `scope=paired` for identical valid scanner rows. Positive gains mean lower error. `all_with_floor` also counts missing predictions at the configured floor.
+- `materials/comparison.json` records the selection decision. The existing acceptance rule uses carrier-balanced validation MAE including misses, paired seeds and a coverage check. The calibrated reference wins if no candidate qualifies.
+- `materials/<method>/fit.log` records progress. The first production seed supplies the GUI caches in `calibrated/` and `materials/<method>/final/`.
+
+The material workflow uses the 150 m development split and keeps the outer holdout sealed. It follows the archived transmitter protocol with 0 dB feeder loss during calibration and the configured loss (4 dB by default) for both sides of the comparison. Material tuning uses a separate subset drawn only from fit rows. Resume requires the original run folder, including its campaign metadata, data, scene and checkpoints. A report ZIP alone cannot restore a run.
+
 ## Google Colab from PowerShell
 
 Run the pipeline from Windows without opening a notebook. PowerShell uses Ubuntu WSL for [Google's Colab CLI](https://github.com/googlecolab/google-colab-cli) and file transfer. Only the Colab VM runs the project, including setup, simulation, calibration and pytest. There is no local fallback.

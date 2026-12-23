@@ -7,6 +7,7 @@
 #   3. Creates .venv and installs all Python dependencies from requirements.txt.
 #   4. Installs cloudflared (for Cloudflare Quick Tunnels via ./run.sh --gui --tunnel).
 #   5. Downloads the Vienna 4G dataset archive from Google Drive, unzips it,
+#      replaces cell_info with the updated spreadsheet from Google Drive/Sheets,
 #      decompresses the BKM/GLM GeoTIFF rasters, and places all 5 required files
 #      under data/raw/.
 #   6. Verifies the environment (tmux, Python/.venv, Sionna RT GPU backend, dataset).
@@ -23,6 +24,8 @@ RAW_DIR="$ROOT/data/raw"
 
 DEFAULT_DRIVE_URL="https://drive.google.com/file/d/1EduOwOoN_zDCADHXyoDqQam0oSVwy1Bq/view?usp=drive_link"
 DRIVE_URL="${DATASET_DRIVE_URL:-$DEFAULT_DRIVE_URL}"
+DEFAULT_CELL_INFO_URL="https://docs.google.com/spreadsheets/d/1ewHSpJkZq14Hhra52Sz3h7mAnGUQEMfB/edit?usp=drive_link&ouid=108092722544957185839&rtpof=true&sd=true"
+CELL_INFO_URL="${CELL_INFO_URL:-$DEFAULT_CELL_INFO_URL}"
 LOCAL_ARCHIVE=""
 PYTHON_BIN=""
 FORCE_DATA=0
@@ -68,6 +71,8 @@ Usage: ./setup.sh [OPTIONS]
 Options:
   --drive-url URL       Override Google Drive URL or file ID for the dataset
                         (default: $DEFAULT_DRIVE_URL)
+  --cell-info-url URL   Override Google Sheets/Drive URL or file ID for cell_info
+                        (default: $DEFAULT_CELL_INFO_URL)
   --archive PATH        Use a local dataset .zip archive instead of downloading
   --force-data          Re-download and re-extract dataset even if files already exist
   --skip-data           Skip dataset download & extraction
@@ -96,6 +101,7 @@ while [[ $# -gt 0 ]]; do
   case "$arg" in
     -h|--help)            usage; exit 0 ;;
     --drive-url)          require_val "$@"; DRIVE_URL="$2"; shift 2 ;;
+    --cell-info-url)      require_val "$@"; CELL_INFO_URL="$2"; shift 2 ;;
     --archive)            require_val "$@"; LOCAL_ARCHIVE="$2"; shift 2 ;;
     --python)             require_val "$@"; PYTHON_BIN="$2"; shift 2 ;;
     --force-data)         FORCE_DATA=1; shift ;;
@@ -278,14 +284,56 @@ dataset_ready() {
 extract_drive_id() {
   local input="$1"
   local re_file='/file/d/([A-Za-z0-9_-]+)'
+  local re_sheet='/spreadsheets/d/([A-Za-z0-9_-]+)'
   local re_param='[?&]id=([A-Za-z0-9_-]+)'
   if [[ "$input" =~ $re_file ]]; then
+    echo "${BASH_REMATCH[1]}"
+  elif [[ "$input" =~ $re_sheet ]]; then
     echo "${BASH_REMATCH[1]}"
   elif [[ "$input" =~ $re_param ]]; then
     echo "${BASH_REMATCH[1]}"
   else
     echo "$input"
   fi
+}
+
+is_valid_xlsx() {
+  local path="$1"
+  [[ -s "$path" ]] &&
+  unzip -tqq "$path" >/dev/null 2>&1 &&
+  unzip -l "$path" 2>/dev/null | grep -q "xl/workbook.xml"
+}
+
+download_cell_info() {
+  local source_url="$1"
+  local dest="$2"
+  local tmp_xlsx="$TMP_DIR/cell_info.xlsx"
+
+  echo "  Downloading replacement cell_info spreadsheet..."
+  local re_sheet='/spreadsheets/d/([A-Za-z0-9_-]+)'
+  if [[ "$source_url" =~ $re_sheet ]]; then
+    local sheet_id="${BASH_REMATCH[1]}"
+    local export_url="https://docs.google.com/spreadsheets/d/${sheet_id}/export?format=xlsx"
+    if ! curl -fsSL "$export_url" -o "$tmp_xlsx" || ! is_valid_xlsx "$tmp_xlsx"; then
+      write_warn "Direct Google Sheets export failed; falling back to gdown..."
+      rm -f "$tmp_xlsx"
+      download_from_gdrive "$source_url" "$tmp_xlsx"
+    fi
+  elif [[ "$source_url" == http://* || "$source_url" == https://* ]] && [[ "$source_url" != *"drive.google.com"* ]]; then
+    curl -fsSL "$source_url" -o "$tmp_xlsx"
+  else
+    download_from_gdrive "$source_url" "$tmp_xlsx"
+  fi
+
+  if ! is_valid_xlsx "$tmp_xlsx"; then
+    write_err "Downloaded cell_info file is not a valid .xlsx spreadsheet: $source_url"
+    write_err "Verify the Google Sheets/Drive link is publicly shared ('Anyone with the link')."
+    exit 1
+  fi
+
+  mkdir -p "$(dirname "$dest")"
+  mv -f "$tmp_xlsx" "$dest"
+  echo "  Replaced $(basename "$dest") -> $dest ($(du -h "$dest" | cut -f1))"
 }
 
 download_from_gdrive() {
@@ -390,11 +438,11 @@ setup_dataset() {
   unzip -q -o "$archive_path" -d "$extract_dir"
 
   echo "  Populating $RAW_DIR ..."
-  place_single_file "$extract_dir" "cell_info_final_lte V2.xlsx" "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx"
   place_single_file "$extract_dir" "scanner_data_lte.parquet" "$RAW_DIR/scanner/scanner_data_lte.parquet"
   place_single_file "$extract_dir" "phone_data_lte.parquet"   "$RAW_DIR/phone/phone_data_lte.parquet"
   place_geotiff     "$extract_dir" "bkm_complete_31287.tif"   "$RAW_DIR/city_model/bkm_complete_31287.tif"
   place_geotiff     "$extract_dir" "glm_complete_31287.tif"   "$RAW_DIR/city_model/glm_complete_31287.tif"
+  download_cell_info "$CELL_INFO_URL" "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx"
 
   if ! dataset_ready; then
     write_err "Dataset verification failed: one or more required files are missing or empty."

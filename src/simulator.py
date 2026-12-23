@@ -10,7 +10,9 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -29,6 +31,7 @@ from src.rf_model import (
     path_gain_to_rsrp_dbm,
     sector_orientation_rad,
 )
+from src.workers import run_jobs, worker_count
 
 
 @dataclass
@@ -320,19 +323,24 @@ def _trace_earfcn_in_subprocess(
         worker_config_path = Path(child_env["VDT_CONFIG"]).resolve()
 
     cap = adaptive_cap if adaptive_cap is not None else [max(1, int(batch_size))]
-    chunk_counter = [0]
 
-    def _run_chunk_subprocess(chunk_df: pd.DataFrame) -> np.ndarray:
+    retry_lock = Lock()
+
+    def record_retry() -> None:
+        if retry_counter is not None:
+            with retry_lock:
+                retry_counter[0] += 1
+
+    def _run_chunk_subprocess(chunk_df: pd.DataFrame, parallel: bool = False) -> np.ndarray:
         cur_cap = max(1, int(cap[0]))
         if len(chunk_df) > cur_cap:
             sub_parts = [
-                _run_chunk_subprocess(chunk_df.iloc[s : s + cur_cap].reset_index(drop=True))
+                _run_chunk_subprocess(chunk_df.iloc[s : s + cur_cap].reset_index(drop=True), parallel)
                 for s in range(0, len(chunk_df), cur_cap)
             ]
             return np.concatenate(sub_parts, axis=0)
 
-        chunk_counter[0] += 1
-        tag = f"w{chunk_counter[0]}_{len(chunk_df)}"
+        tag = uuid4().hex
         tmp_cells = pg_path.parent / f"_worker_cells_{earfcn}_{tag}.parquet"
         tmp_out = pg_path.parent / f"_worker_pg_{earfcn}_{tag}.npy"
         chunk_df.to_parquet(tmp_cells, index=False)
@@ -367,9 +375,12 @@ def _trace_earfcn_in_subprocess(
             if proc.returncode == 0 and tmp_out.exists():
                 return np.load(tmp_out)
 
+            record_retry()
+            if parallel:
+                # Drain competing jobs before changing the original batch boundaries.
+                raise subprocess.CalledProcessError(proc.returncode or 1, cmd)
+
             if len(chunk_df) > 1:
-                if retry_counter is not None:
-                    retry_counter[0] += 1
                 mid = len(chunk_df) // 2
                 cap[0] = max(1, min(cap[0], mid))
                 print(
@@ -381,8 +392,6 @@ def _trace_earfcn_in_subprocess(
                 right = _run_chunk_subprocess(chunk_df.iloc[mid:].reset_index(drop=True))
                 return np.concatenate([left, right], axis=0)
 
-            if retry_counter is not None:
-                retry_counter[0] += 1
             print(
                 f"  [Warn] EARFCN {earfcn} 1-cell GPU worker exited with {proc.returncode}; retrying once...",
                 flush=True,
@@ -395,22 +404,19 @@ def _trace_earfcn_in_subprocess(
             tmp_cells.unlink(missing_ok=True)
             tmp_out.unlink(missing_ok=True)
 
-    chunks: list[np.ndarray] = []
-    n_total = len(sub_df)
-    cursor = 0
-    chunk_idx = 0
-    while cursor < n_total:
-        step = max(1, min(int(batch_size), cap[0]))
-        part = sub_df.iloc[cursor : cursor + step].reset_index(drop=True)
-        chunk_idx += 1
-        est_chunks = chunk_idx + max(0, (n_total - cursor - len(part) + step - 1) // step)
-        print(
-            f"    EARFCN {earfcn} worker {chunk_idx}/{est_chunks} ({cursor + len(part)}/{n_total} cells, 1 launch)...",
-            flush=True,
-        )
-        chunks.append(_run_chunk_subprocess(part))
-        cursor += len(part)
+    step = max(1, min(int(batch_size), cap[0]))
+    starts = range(0, len(sub_df), step)
 
+    def launch(start: int, parallel: bool) -> np.ndarray:
+        part = sub_df.iloc[start:start + step].reset_index(drop=True)
+        print(f"    EARFCN {earfcn} batch {start // step + 1}/{len(starts)} "
+              f"(cells {start + 1}-{start + len(part)}/{len(sub_df)})...", flush=True)
+        result = _run_chunk_subprocess(part, parallel)
+        if result.shape[0] != len(part):
+            raise RuntimeError(f"EARFCN {earfcn} worker returned the wrong number of cells")
+        return result
+
+    chunks = run_jobs(starts, launch)
     pg_stack = np.concatenate(chunks, axis=0).astype(np.float32)
     pg_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_pg = pg_path.parent / f".{pg_path.name}.{os.getpid()}.tmp"
@@ -483,7 +489,7 @@ def run_simulation(
     print("PHASE 4 / MULTI-BAND SIONNA RT SIMULATION", flush=True)
     print(f"EARFCNs: {target_earfcns} | samples_per_tx={rt_effective['samples_per_tx']:,} | "
           f"max_depth={rt_effective['max_depth']} | diffuse={rt_effective['diffuse_reflection']} | "
-          f"diffraction={rt_effective['diffraction']} | batch_size={eff_batch}", flush=True)
+          f"diffraction={rt_effective['diffraction']} | batch_size={eff_batch} | workers={worker_count()}", flush=True)
     print("=" * 75, flush=True)
 
     manifest_frames: list[pd.DataFrame] = []
@@ -619,6 +625,7 @@ def run_simulation(
             "tx_array": cfg["rf"]["tx_array"],
             "rx_array": cfg["rf"]["rx_array"],
         },
+        "workers": worker_count(),
         "total_runtime_s": float(total_time),
         "total_cells": int(len(manifest_df)),
         "earfcns": earfcn_summaries,

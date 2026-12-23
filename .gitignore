@@ -16,6 +16,7 @@ data/scene/
 
 # Raw binary datasets (>10-2800 MB; see README.md for placement instructions)
 data/raw/**/*.tif
+/*.tif.*.gz
 data/raw/**/*.npy
 data/raw/**/*.parquet
 data/raw/**/*.xlsx

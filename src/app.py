@@ -237,6 +237,8 @@ def _collect_run_metrics_entry(run_info: dict[str, Any], include_detail: bool = 
     base_val = _read_json_safe(base_dir / "validation_metrics.json")
     cal_val = _read_json_safe(cal_dir / "validation_metrics.json")
     cal_rep = _read_json_safe(cal_dir / "calibration_report.json")
+    if cal_rep is None:
+        cal_rep = (_read_json_safe(run_dir / "paired_study/calibration.json") or {}).get("report")
 
     base_sum = _summarize_validation_blob(base_val)
     cal_sum = _summarize_validation_blob(cal_val)
@@ -597,8 +599,21 @@ class AppState:
         for m in MATERIAL_METHOD_REGISTRY:
             s = f"materials_{m}"
             d = self._source_dir(s, c)
+            if m in ("joint", "joint_control") and not (d / "trace_done.json").exists():
+                continue
             if (d / "tx_manifest.parquet").exists() and (d.parent / "state.json").exists():
                 sources.append(s)
+        # A primary trace can finish before the other seeds. Only promote a
+        # finalized winner after the full-network acceptance checks have passed.
+        comparison = _read_json_safe(c["paths"]["materials_dir"] / "comparison.json") or {}
+        winner = comparison.get("winner_method")
+        preferred = f"materials_{winner}"
+        if preferred in sources and any(
+            row.get("method") == winner and row.get("acceptance", {}).get("accepted")
+            for row in comparison.get("methods", [])
+        ):
+            sources.remove(preferred)
+            sources.insert(0, preferred)
         return sources
 
     def _default_source_for_cfg(self, cfg: dict[str, Any]) -> str:
@@ -673,7 +688,7 @@ class AppState:
         return kpis
 
     def _read_validation_tier1(self, src_name: str) -> dict[str, Any] | None:
-        if src_name not in ("baseline", "calibrated"):
+        if src_name not in self.available_sources():
             return None
         val_path = self._source_dir(src_name) / "validation_metrics.json"
         if not val_path.exists():
@@ -684,6 +699,8 @@ class AppState:
 
     def _normalize_source(self, src: str) -> str:
         s = str(src or "").strip().lower()
+        if s.startswith("materials_") and s in self.available_sources():
+            return s
         if s not in ("measured", "simulated", "baseline", "calibrated", "whatif"):
             raise ValueError(
                 f"Unsupported comparison/view source {src!r}; expected measured, simulated, baseline, calibrated, or whatif."
@@ -717,7 +734,7 @@ class AppState:
                 raise HTTPException(status_code=404, detail=f"EARFCN {ch} not found")
             return mg["per_earfcn"][ch][field], has_whatif
 
-        if norm_src in ("baseline", "calibrated"):
+        if norm_src in ("baseline", "calibrated") or norm_src.startswith("materials_"):
             try:
                 kpis = self.get_source_kpis(norm_src)
             except ValueError:
@@ -890,7 +907,11 @@ class AppState:
                 vm = json.load(f)
             base_vm = _read_json_safe(self._source_dir("baseline") / "validation_metrics.json")
             cal_vm = _read_json_safe(self._source_dir("calibrated") / "validation_metrics.json")
+            comparison = _read_json_safe(self.cfg["paths"]["materials_dir"] / "comparison.json") or {}
+            joint = next((m for m in comparison.get("methods", []) if m.get("method") == "joint"), {})
             val_summary = {
+                "joint_paired": joint.get("paired", []),
+                "joint_accepted": joint.get("acceptance", {}).get("accepted"),
                 "tier1": vm["tier1_per_cell"]["overall"]["metrics"],
                 "tier2_scanner_known": vm["tier2_best_server"]["scanner_known_cells"]["metrics"],
                 "baseline_tier1": (base_vm or {}).get("tier1_per_cell", {}).get("overall", {}).get("metrics"),
@@ -1457,8 +1478,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
 
     @app.get("/api/compare")
     async def get_compare(
-        source_a: str = Query("calibrated", pattern="^(measured|simulated|baseline|calibrated|whatif)$"),
-        source_b: str = Query("baseline", pattern="^(measured|simulated|baseline|calibrated|whatif)$"),
+        source_a: str = Query("calibrated", pattern="^(measured|simulated|baseline|calibrated|whatif|materials_[a-z_]+)$"),
+        source_b: str = Query("baseline", pattern="^(measured|simulated|baseline|calibrated|whatif|materials_[a-z_]+)$"),
         metric: str = Query("rsrp", pattern="^(rsrp|sinr)$"),
         earfcn: str = Query("all"),
     ) -> dict[str, Any]:
@@ -1476,8 +1497,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         metric: str = Query("rsrp", pattern="^(rsrp|sinr)$"),
         view: str = Query("baseline", pattern="^(baseline|calibrated|simulated|whatif|measured|delta)$"),
         earfcn: str = Query("all"),
-        source_a: str = Query("calibrated", pattern="^(measured|simulated|baseline|calibrated|whatif)$"),
-        source_b: str = Query("baseline", pattern="^(measured|simulated|baseline|calibrated|whatif)$"),
+        source_a: str = Query("calibrated", pattern="^(measured|simulated|baseline|calibrated|whatif|materials_[a-z_]+)$"),
+        source_b: str = Query("baseline", pattern="^(measured|simulated|baseline|calibrated|whatif|materials_[a-z_]+)$"),
         cmap: str | None = Query(None),
         vmin: float | None = Query(None),
         vmax: float | None = Query(None),

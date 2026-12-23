@@ -343,6 +343,8 @@ class WhatIfEngine:
 
         # Detect optional portable material state.json for fitted material bases
         cand_state = self.base_dir.parent / "state.json"
+        if self.base_dir == paths["calibrated_dir"] and (self.base_dir / "trace_done.json").exists():
+            cand_state = paths["materials_dir"] / "control/state.json"
         self.material_state_path: Path | None = cand_state if cand_state.exists() else None
         self.material_state: dict[str, Any] | None = None
         if self.material_state_path is not None:
@@ -516,6 +518,7 @@ class WhatIfEngine:
                         ch,
                         rt_overrides=rt_overrides,
                         batch_size=self.retrace_batch_size,
+                        material_state=self.material_state,
                     )
                     pg_copy = self.base_pg_by_earfcn[ch].copy()
                     slice_indices = sub_df["slice_idx"].to_numpy(dtype=np.int64)

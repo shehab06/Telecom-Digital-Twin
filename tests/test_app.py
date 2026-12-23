@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -123,7 +124,12 @@ def test_index_and_state(gui_base_url: str) -> None:
         assert "results-modal" in html
 
     st = _get_json(f"{gui_base_url}/api/state")
-    assert st["run_name"] == "default"
+    assert st["run_name"] == ACTIVE_RUN
+    if "materials_joint" in st["available_sources"]:
+        report = _get_json(f"{gui_base_url}/api/materials/comparison")
+        expected = "materials_joint" if report["winner_method"] == "joint" else "calibrated"
+        assert st["base_source"] == expected
+        assert st["validation_summary"]["joint_paired"]
     assert len(st["available_runs"]) >= 1
     assert len(st["cells"]) == 237
     assert len(st["towers"]) == 24
@@ -136,8 +142,8 @@ def test_index_and_state(gui_base_url: str) -> None:
     }
 
     runs_payload = _get_json(f"{gui_base_url}/api/runs")
-    assert runs_payload["current_run"] == "default"
-    assert any(r["run_name"] == "default" for r in runs_payload["runs"])
+    assert runs_payload["current_run"] == ACTIVE_RUN
+    assert any(r["run_name"] == ACTIVE_RUN for r in runs_payload["runs"])
 
     overview = _get_json(f"{gui_base_url}/api/vienna_overview")
     assert len(overview["towers"]) == 63
@@ -246,8 +252,8 @@ def test_geometry_and_heatmap(gui_base_url: str) -> None:
 
     # Run Results & Validation Dashboard endpoints
     results_payload = _get_json(f"{gui_base_url}/api/results")
-    assert results_payload["active_run"] == "default"
-    def_row = next(r for r in results_payload["runs"] if r["run_name"] == "default")
+    assert results_payload["active_run"] == ACTIVE_RUN
+    def_row = next(r for r in results_payload["runs"] if r["run_name"] == ACTIVE_RUN)
     assert def_row["baseline"]["tier1_mae_db"] is not None
     assert def_row["calibrated"]["tier1_mae_db"] is not None
     assert def_row["calibrated"]["sinr_mean_db"] is not None
@@ -258,7 +264,7 @@ def test_geometry_and_heatmap(gui_base_url: str) -> None:
     assert "validation_dashboard.png" in sel_run["calibrated_plots"]
 
     with urllib.request.urlopen(
-        f"{gui_base_url}/api/results/plot?run_name=default&source=calibrated&filename=validation_dashboard.png",
+        f"{gui_base_url}/api/results/plot?run_name={ACTIVE_RUN}&source=calibrated&filename=validation_dashboard.png",
         timeout=10.0,
     ) as resp:
         assert resp.status == 200
@@ -266,7 +272,7 @@ def test_geometry_and_heatmap(gui_base_url: str) -> None:
 
     with pytest.raises(urllib.error.HTTPError) as exc_info:
         urllib.request.urlopen(
-            f"{gui_base_url}/api/results/plot?run_name=default&source=calibrated&filename=../secret.png",
+            f"{gui_base_url}/api/results/plot?run_name={ACTIVE_RUN}&source=calibrated&filename=../secret.png",
             timeout=5.0,
         )
     assert exc_info.value.code == 400

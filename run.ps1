@@ -10,6 +10,10 @@ param(
     [switch]$Gui,
     [switch]$All,
     [switch]$Joint,
+    [switch]$Materials,
+    [switch]$Resume,
+    [ValidateRange(1, 2147483647)][int]$Workers,
+    [ValidateRange(1, 2147483647)][int]$MaterialRegions,
     [switch]$ListRuns,
     [string]$RunName = "",
     [string]$Config = "",
@@ -30,8 +34,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $pipeline = @()
-if ($Joint -and !$All) { throw 'Use -All -Joint to run alternating calibration on Colab.' }
-foreach ($name in "Setup","Prepare","BuildScene","Simulate","Validate","Calibrate","Test","All","Joint","ListRuns","Gui") {
+if ($Resume -and (!$RunName -or $All -or !($Joint -or $Materials))) {
+    throw 'Resume with -RunName NAME -Joint -Resume or -RunName NAME -Materials -Resume.'
+}
+if ($MaterialRegions -and !($All -or $Joint -or $Materials)) { throw 'Use -MaterialRegions with -All, -Joint or -Materials.' }
+foreach ($name in "Setup","Prepare","BuildScene","Simulate","Validate","Calibrate","Test","All","Joint","Materials","Resume","ListRuns","Gui") {
     if ($PSBoundParameters[$name]) { $pipeline += "-$name" }
 }
 if ($Stop -or $Status) {
@@ -41,7 +48,7 @@ if ($Stop -or $Status) {
     Write-Host 'Use .\run.ps1 -All to run on Google Colab, -Status to inspect or -Stop to release the GPU.'
     return
 }
-foreach ($name in "RunName","Config","CenterX","CenterY","CenterLat","CenterLon","CenterEnb","EvalKm","GuardKm","CellSizeM") {
+foreach ($name in "Workers","MaterialRegions","RunName","Config","CenterX","CenterY","CenterLat","CenterLon","CenterEnb","EvalKm","GuardKm","CellSizeM") {
     if (!$PSBoundParameters.ContainsKey($name)) { continue }
     $value = [string]$PSBoundParameters[$name]
     if ($name -eq "Config") {

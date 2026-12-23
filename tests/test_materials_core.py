@@ -327,3 +327,29 @@ def test_acceptance_gate_and_bootstrap_report(tmp_path: Path) -> None:
 
     jp, cp = write_comparison_artifacts(tmp_path, entries, winner=winner)
     assert jp.exists() and cp.exists()
+
+
+def test_high_dim_adam_fd_uses_spsa_and_respects_budget(tmp_path: Path) -> None:
+    target = np.full(18, 0.25)
+    lo, hi = -np.ones(18), np.ones(18)
+    eval_calls = 0
+
+    def _fit(z: np.ndarray, need_grad: bool = False) -> EvalResult:
+        nonlocal eval_calls
+        eval_calls += 1
+        loss = float(np.sum((z - target) ** 2))
+        return EvalResult(loss_f=loss, val_j=loss, hit_rate_pct=100.0, gpu_seconds=0.1, forward_rays=10)
+
+    def _val(z: np.ndarray) -> EvalResult:
+        loss = float(np.sum((z - target) ** 2))
+        return EvalResult(loss_f=loss, val_j=loss, hit_rate_pct=100.0)
+
+    res = run_adam(
+        _fit, _val, lo, hi, grad_mode="fd", learning_rate=0.01,
+        steps=10, validate_every=5, seed=42, out_dir=tmp_path / "adam_spsa",
+    )
+    assert res["method"] == "adam_fd"
+    assert res["steps"] == 10
+    # 3 evals/step (base + SPSA plus/minus) instead of 37 evals/step for 18D centered FD
+    assert eval_calls == 30
+    assert res["best_val_j"] < float(np.sum(target ** 2))

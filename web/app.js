@@ -194,6 +194,9 @@ function b64ToUint32(b64) {
 }
 
 function sourceLabel(src) {
+  if (src === "materials_joint") return "Joint PSO";
+  if (src === "materials_joint_control") return "Joint TX · original materials";
+  if (src?.startsWith("materials_")) return "Materials · " + src.slice(10).replaceAll("_", " ").toUpperCase();
   if (src === "measured") return "Measured";
   if (src === "whatif") return "What-If";
   if (src === "calibrated") return "Simulated (Calibrated)";
@@ -833,15 +836,22 @@ function getAvailableComparisonPool() {
   const avail = state.appState && Array.isArray(state.appState.available_sources)
     ? state.appState.available_sources
     : ["calibrated", "baseline"];
-  return ["calibrated", "baseline", "measured", "whatif"].filter(
-    (x) => x === "measured" || x === "whatif" || avail.includes(x)
-  );
+  return [...avail, "measured", "whatif"];
 }
 
 function syncAvailableComparisonSources(availSources) {
   const avail = Array.isArray(availSources) ? availSources : ["baseline"];
   const hasCal = avail.includes("calibrated");
   const hasBase = avail.includes("baseline");
+  for (const id of ["cmp-a", "cmp-b", "tb-cmp-a", "tb-cmp-b"]) {
+    const sel = $(id);
+    const previous = sel.value;
+    [...sel.options].filter(opt => opt.value.startsWith("materials_")).forEach(opt => opt.remove());
+    for (const src of avail.filter(s => s.startsWith("materials_"))) {
+      sel.add(new Option(sourceLabel(src), src));
+    }
+    if (avail.includes(previous)) sel.value = previous;
+  }
 
   ["view-mode", "cmp-a", "cmp-b", "tb-cmp-a", "tb-cmp-b"].forEach((id) => {
     const sel = $(id);
@@ -1044,7 +1054,7 @@ function populateSelectors(data) {
   data.available_sources.forEach((s) => {
     const opt = document.createElement("option");
     opt.value = s;
-    opt.textContent = s === "calibrated" ? "Mentor-Calibrated" : "Raw Baseline";
+    opt.textContent = s === "calibrated" ? "Mentor-Calibrated" : s === "baseline" ? "Raw Baseline" : sourceLabel(s);
     if (s === data.base_source) opt.selected = true;
     baseSel.appendChild(opt);
   });
@@ -1299,6 +1309,18 @@ function renderSidebarValidationCard(data) {
     impHtml = ` · Base→Cal: ${bt1.mae_db.toFixed(2)} → ${ct1.mae_db.toFixed(2)} dB (<span class="${cls}">${dMae >= 0 ? "+" : ""}${dMae.toFixed(2)}</span>)`;
   }
   sub.innerHTML = `<b>${srcName}</b> (n=${t1.count ? t1.count.toLocaleString() : "—"})${impHtml}`;
+
+  if (vs.joint_paired?.length) {
+    const title = document.createElement("div");
+    title.textContent = vs.joint_accepted ? "Joint PSO selected" : "Calibrated model retained";
+    sub.appendChild(title);
+    for (const row of vs.joint_paired) {
+      const line = document.createElement("div");
+      const label = row.comparison === "materials_only" ? "Materials only" : "Overall";
+      line.textContent = `${label} · seed ${row.seed} · n=${row.n} · MAE ${fmtNum(row.before_mae, 2)} → ${fmtNum(row.after_mae, 2)} dB · RMSE ${fmtNum(row.before_rmse, 2)} → ${fmtNum(row.after_rmse, 2)} dB`;
+      sub.appendChild(line);
+    }
+  }
 
   const cards = [
     ["RSRP MAE (T1)", fmtNum(t1.mae_db, 2, " dB")],

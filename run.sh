@@ -57,15 +57,17 @@ Pipeline / Action Flags (both --kebab-case and -PascalCase are accepted):
   --simulate, -Simulate        Run full 4-EARFCN baseline ray tracing -> outputs/baseline/
   --validate, -Validate        Compute KPIs, metrics & 2D plots -> outputs/baseline/
   --calibrate, -Calibrate      Run mentor-bounded calibration -> outputs/calibrated/
-  --all, -All                  Prepare, build, simulate, validate, calibrate, fit materials (Colab), test
-  --joint, -Joint              Alternate fit-only TX and global/regional material optimization
+  --all, -All                  Prepare, build, simulate, validate, calibrate and test
+  --joint, -Joint              Calibrate, alternate global/regional PSO and TX updates, trace and compare
+                               Use --joint --workers 4 for parallel particles and ray-tracing batches
   --materials, -Materials      Prepare, build, calibrate, fit five methods and trace all buildings
                                Add to --all to include the raw baseline and tests as well
   --workers N                  Maximum concurrent GPU subprocesses (default 1)
   --material-regions N         Building regions (default 6, use 1 for one shared material)
-  --resume                     Continue a named --materials run from saved stages
+  --resume                     Continue a named --joint or --materials run from saved stages
   --gui, -Gui                  Launch interactive 3D & What-If GUI server
-  --save-results               Save dated report ZIPs to mounted Colab Drive or VDT_RESULTS_DIR
+  --save-results               Save reports and material run checkpoints to Drive or VDT_RESULTS_DIR
+  --no-save-results            Disable automatic Drive persistence on Colab
   --list-runs, -ListRuns       List default and all named experiment runs
 
 Run & Study Area Options:
@@ -107,6 +109,10 @@ REGIONS=""
 RESUME=0
 GUI=0
 SAVE_RESULTS=0
+SAVE_RESULTS_EXPLICIT=0
+if [[ "${VDT_COLAB:-0}" == 1 || -n "${COLAB_RELEASE_TAG:-}" || "$ROOT" == /content/* || -d /content/drive/MyDrive ]]; then
+  SAVE_RESULTS=1
+fi
 ALL=0
 JOINT=0
 LIST_RUNS=0
@@ -156,13 +162,14 @@ while [[ $# -gt 0 ]]; do
     --validate|-Validate)       VALIDATE=1; shift ;;
     --calibrate|-Calibrate)     CALIBRATE=1; shift ;;
     --materials|-Materials)     MATERIALS=1; shift ;;
-    --workers)                  require_val "$@"; WORKERS="$2"; shift 2 ;;
-    --material-regions)         require_val "$@"; REGIONS="${2:-0}"; shift 2 ;;
-    --resume)                   RESUME=1; shift ;;
+    --workers|-Workers)                  require_val "$@"; WORKERS="$2"; shift 2 ;;
+    --material-regions|-MaterialRegions)         require_val "$@"; REGIONS="${2:-0}"; shift 2 ;;
+    --resume|-Resume)                   RESUME=1; shift ;;
     --gui|-Gui)                 GUI=1; shift ;;
     --all|-All)                 ALL=1; shift ;;
-    --joint|-Joint)             JOINT=1; shift ;;
-    --save-results)              SAVE_RESULTS=1; shift ;;
+    --joint|-Joint)             JOINT=1; MATERIALS=1; shift ;;
+    --save-results)              SAVE_RESULTS=1; SAVE_RESULTS_EXPLICIT=1; shift ;;
+    --no-save-results)           SAVE_RESULTS=0; SAVE_RESULTS_EXPLICIT=0; shift ;;
     --list-runs|-ListRuns)      LIST_RUNS=1; shift ;;
     --tunnel|-Tunnel)
       TUNNEL=1
@@ -200,16 +207,18 @@ if [[ ! "$WORKERS" =~ ^[1-9][0-9]*$ || ! "${REGIONS:-6}" =~ ^[1-9][0-9]*$ ]]; th
   exit 2
 fi
 if [[ "$MATERIALS" -eq 0 && ( "$RESUME" -eq 1 || -n "$REGIONS" ) ]]; then
-  echo "Error: --resume and --material-regions require --materials." >&2
+  echo "Error: --resume and --material-regions require --joint or --materials." >&2
   exit 2
 fi
 if [[ "$RESUME" -eq 1 && ( -z "$RUN_NAME" || -n "$CONFIG$CENTER_X$CENTER_Y$CENTER_LAT$CENTER_LON$CENTER_ENB$EVAL_KM$GUARD_KM$CELL_SIZE_M" ||
       "$PREPARE$BUILD_SCENE$SIMULATE$VALIDATE$CALIBRATE$ALL" != 000000 ) ]]; then
-  echo "Error: resume with --run-name NAME --materials --resume and the original settings." >&2
+  echo "Error: resume with --run-name NAME (--joint or --materials) --resume and the original settings." >&2
   exit 2
 fi
 if [[ "$MATERIALS" -eq 1 && "$RESUME" -eq 0 ]]; then
-  RUN_NAME="${RUN_NAME:-materials_$(date -u +%Y%m%d_%H%M%S)}"
+  campaign=materials
+  if (( JOINT )); then campaign=joint; fi
+  RUN_NAME="${RUN_NAME:-${campaign}_$(date -u +%Y%m%d_%H%M%S)}"
   if [[ -e "$ROOT/outputs/runs/$RUN_NAME" ]]; then
     echo "Error: run already exists. Choose a new --run-name or use --materials --resume." >&2
     exit 2
@@ -300,7 +309,27 @@ save_results() {
   fi
 }
 
-save_results check
+sync_named_run() {
+  local run_id="${VDT_RUN_NAME:-$RUN_NAME}"
+  if [[ "$SAVE_RESULTS" -eq 1 && -n "$run_id" && -d "$ROOT/outputs/runs/$run_id" ]]; then
+    python3 "$SRC/save_results.py" sync "$run_id"
+  fi
+}
+
+unset VDT_PERSIST_DIR
+if (( SAVE_RESULTS && MATERIALS )); then
+  mode=start
+  if (( RESUME )); then mode=restore; fi
+  VDT_PERSIST_DIR="$(python3 "$SRC/save_results.py" "$mode" "$RUN_NAME")"
+  export VDT_PERSIST_DIR
+  echo "Persistent run: $VDT_PERSIST_DIR"
+elif (( SAVE_RESULTS && GUI )) && [[ -n "$RUN_NAME" && ! -d "$ROOT/outputs/runs/$RUN_NAME" && "$ALL$PREPARE$BUILD_SCENE$SIMULATE$CALIBRATE" == 00000 ]]; then
+  python3 "$SRC/save_results.py" restore "$RUN_NAME"
+elif (( SAVE_RESULTS && (ALL || SIMULATE || CALIBRATE || VALIDATE || GUI || SAVE_RESULTS_EXPLICIT) )); then
+  save_results check
+elif [[ "$SAVE_RESULTS" -eq 1 ]]; then
+  SAVE_RESULTS=0
+fi
 initialize_venv
 
 export PYTHONIOENCODING="utf-8"
@@ -311,7 +340,6 @@ export VDT_CONFIG=""
 GUI_STARTED=0
 cleanup() {
   local rc=$?
-  unset VDT_RUN_NAME VDT_CONFIG || true
   if [[ -n "${GUI_PID:-}" ]] && kill -0 "$GUI_PID" 2>/dev/null; then
     kill "$GUI_PID" 2>/dev/null || true
   fi
@@ -321,9 +349,16 @@ cleanup() {
   if [[ -n "${TUNNEL_LOG:-}" && -f "$TUNNEL_LOG" ]]; then
     rm -f "$TUNNEL_LOG" 2>/dev/null || true
   fi
-  if [[ "$GUI_STARTED" -eq 1 && "$SAVE_RESULTS" -eq 1 ]]; then
+  if (( rc && SAVE_RESULTS && MATERIALS )); then
+    sync_named_run || echo "Could not sync partial run files" >&2
+    save_results incomplete || echo "Could not export partial results" >&2
+  elif (( rc && SAVE_RESULTS )) && [[ -n "${VDT_RUN_NAME:-$RUN_NAME}" ]]; then
+    sync_named_run || echo "Could not sync partial run files" >&2
+  elif [[ "$GUI_STARTED" -eq 1 && "$SAVE_RESULTS" -eq 1 ]]; then
+    sync_named_run || { [[ "$rc" -ne 0 ]] || exit 1; }
     save_results gui || { [[ "$rc" -ne 0 ]] || exit 1; }
   fi
+  unset VDT_RUN_NAME VDT_CONFIG || true
 }
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -639,58 +674,43 @@ fi
 
 if [[ "$RUN_SIMULATE" -eq 1 ]]; then
   invoke_py_step "Running multi-band baseline simulation (simulator.py)" "simulator.py"
+  sync_named_run
   save_results simulation
 fi
 
 if [[ "$RUN_VALIDATE" -eq 1 && "$MATERIALS" -eq 0 ]]; then
   invoke_py_step "Validating baseline against measurements (validate.py)" "validate.py"
+  sync_named_run
   save_results validation
 fi
 
 if [[ "$MATERIALS" -eq 1 ]]; then
   write_step "Calibrating transmitters and optimizing full-scene materials ($WORKERS workers)"
   material_args=()
+  if (( JOINT )); then material_args+=(--joint); fi
   if [[ -n "$REGIONS" ]]; then material_args+=(--regions "$REGIONS"); fi
   if [[ "$RESUME" -eq 1 ]]; then material_args+=(--resume); fi
   if [[ "$RUN_VALIDATE" -eq 1 ]]; then material_args+=(--validate-baseline); fi
   (cd "$ROOT" && "$VENV_PY" -m src.materials.pipeline "${material_args[@]}")
+  sync_named_run
   save_results materials
 elif [[ "$RUN_CALIBRATE" -eq 1 ]]; then
   invoke_py_step "Running bounded calibration (calibrate.py)" "calibrate.py"
+  sync_named_run
   save_results calibration
-fi
-
-if [[ "$JOINT" -eq 1 ]]; then
-  write_step "Alternating TX calibration and global/regional material optimization"
-  (cd "$ROOT" && "$VENV_PY" -m src.materials.joint)
-  save_results joint
-elif [[ "$MATERIALS" -eq 0 && "$ALL" -eq 1 && "${VDT_COLAB:-0}" == 1 ]]; then
-  (
-    cd "$ROOT"
-    write_step "Preparing material optimization (baseline transmitters)"
-    "$VENV_PY" -m src.materials prepare --tx-source baseline
-    "$VENV_PY" -m src.materials ablation
-    "$VENV_PY" -m src.materials smoke
-    for method in bo adam lbfgsb pso pso_adam bo_categorical; do
-      write_step "Optimizing materials ($method)"
-      "$VENV_PY" -m src.materials fit --method "$method"
-    done
-    write_step "Scoring material finalists and control on inner validation"
-    "$VENV_PY" -m src.materials finalize --score-production
-  )
-  save_results materials
 fi
 
 if [[ "$RUN_TEST" -eq 1 ]]; then
   if [[ -d "$TESTS" ]] && compgen -G "$TESTS/test_*.py" >/dev/null; then
     write_step "Running physics & geometry tests (pytest)"
-    VDT_WORKERS=1 "$VENV_PY" -m pytest "$TESTS" -v
+    VDT_PERSIST_DIR="" VDT_COLAB=0 VDT_WORKERS=1 "$VENV_PY" -m pytest "$TESTS" -v
   else
     printf "\n${C_YELLOW}[Skip] No test_*.py files found yet in %s.${C_RESET}\n" "$TESTS"
   fi
 fi
 
-if [[ "$SAVE_RESULTS" -eq 1 && "$MATERIALS" -eq 0 && "$GUI" -eq 0 && "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+if [[ "$SAVE_RESULTS_EXPLICIT" -eq 1 && "$MATERIALS" -eq 0 && "$GUI" -eq 0 && "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+  sync_named_run
   save_results manual
 fi
 
@@ -767,7 +787,7 @@ if [[ "$GUI" -eq 1 ]]; then
   fi
 fi
 
-if [[ "$JOINT" -eq 0 && "$SAVE_RESULTS" -eq 0 && "$MATERIALS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+if [[ "$JOINT" -eq 0 && "$SAVE_RESULTS_EXPLICIT" -eq 0 && "$MATERIALS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
       "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 && "$GUI" -eq 0 ]]; then
   printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --materials, --list-runs, or --gui.${C_RESET}\n"
 fi

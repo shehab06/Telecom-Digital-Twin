@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,7 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
     gpu_budget = mat_cfg["benchmark"].get("gpu_seconds")
     wall_budget = mat_cfg["benchmark"].get("wall_seconds")
     seed = int(mat_cfg.get("seed", 42))
+    t_fit_start = time.perf_counter()
 
     # Pre-flight AD/FD gradient probe for gradient-based methods
     grad_mode = "none"
@@ -185,6 +187,162 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             flush=True,
         )
 
+    # Stage 1 (when multiple clusters exist): optimize one global material across all buildings,
+    # then warm-start the cluster optimization from that global solution.
+    z0_cluster: np.ndarray | None = None
+    prior_cat = str(cfg["scene"]["building_material"])
+    global_summary: dict[str, Any] | None = None
+    if len(group_ids) > 1:
+        global_dir = out_dir / "global_phase"
+        global_summary_path = global_dir / "summary.json"
+        if bool(args.resume) and global_summary_path.exists():
+            global_summary = json.loads(global_summary_path.read_text(encoding="utf-8"))
+        else:
+            global_dir.mkdir(parents=True, exist_ok=True)
+            g_wall = float(wall_budget) * 0.30 if wall_budget is not None else None
+            g_gpu = float(gpu_budget) * 0.30 if gpu_budget is not None else None
+            print(f"[fit] {method}: stage 1/2 global optimization (all buildings shared)...", flush=True)
+            if method == "bo_categorical":
+                cats = list(mat_cfg["bo_categorical"]["categories"])
+                best_cat = prior_cat
+                best_cat_j = float("inf")
+                g_gpu_used = 0.0
+                g_rays = 0
+                for cat in cats:
+                    if g_wall is not None and (time.perf_counter() - t_fit_start) >= g_wall:
+                        break
+                    res_c = evaluator.evaluate_val_cats({gid: cat for gid in group_ids})
+                    cj = float(res_c.val_j if res_c.val_j is not None else res_c.loss_f)
+                    g_gpu_used += float(res_c.gpu_seconds)
+                    g_rays += int(res_c.forward_rays)
+                    if cj < best_cat_j:
+                        best_cat_j = cj
+                        best_cat = cat
+                global_summary = {
+                    "method": "bo_categorical_global",
+                    "best_val_category": best_cat,
+                    "best_val_j": best_cat_j,
+                    "gpu_seconds": g_gpu_used,
+                    "forward_rays": g_rays,
+                }
+            else:
+                from dataclasses import replace
+
+                n_groups = len(group_ids)
+                g_lo, g_hi, g_frozen = latent_bounds_for_groups(
+                    1,
+                    float(cfg["scene"]["building_scattering_coefficient"]),
+                    freeze_scattering=freeze_scat,
+                )
+
+                def _expand_g(z3: np.ndarray) -> np.ndarray:
+                    return np.tile(np.asarray(z3, dtype=np.float64).reshape(3), n_groups)
+
+                def _eval_fit_g(z3: np.ndarray, need_grad: bool = False):
+                    res_g = evaluator.evaluate_fit(_expand_g(z3), need_grad=need_grad)
+                    if need_grad and res_g.grad is not None:
+                        grad_sum = np.asarray(res_g.grad, dtype=np.float64).reshape(n_groups, 3).sum(axis=0)
+                        return replace(res_g, grad=grad_sum)
+                    return res_g
+
+                def _eval_val_g(z3: np.ndarray):
+                    return evaluator.evaluate_val(_expand_g(z3))
+
+                if method == "bo":
+                    bo_cfg = mat_cfg["bo"]
+                    global_summary = run_continuous_bo(
+                        lambda z3: _eval_fit_g(z3, False),
+                        _eval_val_g,
+                        g_lo,
+                        g_hi,
+                        frozen_mask=g_frozen,
+                        warm_starts=int(bo_cfg.get("global_warm_starts", 4)),
+                        guided_trials=int(bo_cfg.get("global_guided_trials", 4)),
+                        xi_db=float(bo_cfg["xi_db"]),
+                        pool_size=int(bo_cfg["pool_size"]),
+                        seed=seed,
+                        gpu_budget_s=g_gpu,
+                        wall_budget_s=g_wall,
+                        out_dir=global_dir,
+                        resume=bool(args.resume),
+                    )
+                elif method == "adam":
+                    a_cfg = mat_cfg["adam"]
+                    global_summary = run_adam(
+                        _eval_fit_g,
+                        _eval_val_g,
+                        g_lo,
+                        g_hi,
+                        frozen_mask=g_frozen,
+                        grad_mode=grad_mode,
+                        learning_rate=float(a_cfg["learning_rate"]),
+                        beta1=float(a_cfg["beta1"]),
+                        beta2=float(a_cfg["beta2"]),
+                        eps=float(a_cfg["eps"]),
+                        grad_clip=float(a_cfg["grad_clip"]),
+                        steps=int(a_cfg.get("global_steps", 4)),
+                        validate_every=max(1, min(2, int(a_cfg.get("global_steps", 4)))),
+                        patience=int(a_cfg["patience"]),
+                        min_delta_db=float(a_cfg["min_delta_db"]),
+                        seed=seed,
+                        gpu_budget_s=g_gpu,
+                        wall_budget_s=g_wall,
+                        out_dir=global_dir,
+                        resume=bool(args.resume),
+                    )
+                elif method == "lbfgsb":
+                    from src.materials.lbfgsb import run_lbfgsb
+
+                    l_cfg = mat_cfg["lbfgsb"]
+                    global_summary = run_lbfgsb(
+                        _eval_fit_g,
+                        _eval_val_g,
+                        g_lo,
+                        g_hi,
+                        frozen_mask=g_frozen,
+                        grad_mode=grad_mode,
+                        maxcor=int(l_cfg["maxcor"]),
+                        maxls=int(l_cfg["maxls"]),
+                        gtol=float(l_cfg["gtol"]),
+                        gpu_budget_s=g_gpu,
+                        wall_budget_s=g_wall,
+                        out_dir=global_dir,
+                        resume=bool(args.resume),
+                    )
+                else:  # pso or pso_adam
+                    p_cfg = mat_cfg["pso"]
+                    global_summary = run_pso(
+                        lambda z3: _eval_fit_g(z3, False),
+                        _eval_val_g,
+                        g_lo,
+                        g_hi,
+                        frozen_mask=g_frozen,
+                        n_particles=int(p_cfg.get("global_particles", 4)),
+                        max_generations=int(p_cfg.get("global_generations", 3)),
+                        inertia=float(p_cfg["inertia"]),
+                        cognitive=float(p_cfg["cognitive"]),
+                        social=float(p_cfg["social"]),
+                        vmax=float(p_cfg["vmax"]),
+                        stagnation_generations=int(p_cfg["stagnation_generations"]),
+                        min_delta_db=float(p_cfg["min_delta_db"]),
+                        seed=seed,
+                        gpu_budget_s=g_gpu,
+                        wall_budget_s=g_wall,
+                        out_dir=global_dir,
+                        resume=bool(args.resume),
+                    )
+            atomic_write_json(global_summary_path, global_summary)
+        if method == "bo_categorical":
+            prior_cat = str(global_summary["best_val_category"])
+            print(f"[fit] {method}: global winner={prior_cat!r} (val_j={global_summary.get('best_val_j')})", flush=True)
+        else:
+            z0_cluster = np.tile(np.asarray(global_summary["best_val_z"], dtype=np.float64).reshape(3), len(group_ids))
+            print(f"[fit] {method}: global winner val_j={global_summary.get('best_val_j')} -> warm-starting {len(group_ids)} clusters", flush=True)
+
+    g_gpu_spent = float(global_summary.get("gpu_seconds", 0.0)) if global_summary else 0.0
+    rem_gpu = max(0.0, float(gpu_budget) - g_gpu_spent) if gpu_budget is not None else None
+    rem_wall = max(0.0, float(wall_budget) - (time.perf_counter() - t_fit_start)) if wall_budget is not None else None
+
     print(f"[fit] Running {method} on groups={group_ids} (tx_source={tx_source}, resume={args.resume})...", flush=True)
     if method == "bo":
         bo_cfg = mat_cfg["bo"]
@@ -193,14 +351,15 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val,
             lower,
             upper,
+            z0=z0_cluster,
             frozen_mask=frozen,
             warm_starts=int(bo_cfg["warm_starts"]),
             guided_trials=int(bo_cfg["guided_trials"]),
             xi_db=float(bo_cfg["xi_db"]),
             pool_size=int(bo_cfg["pool_size"]),
             seed=seed,
-            gpu_budget_s=gpu_budget,
-            wall_budget_s=wall_budget,
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
             out_dir=out_dir,
             resume=bool(args.resume),
         )
@@ -211,6 +370,7 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val,
             lower,
             upper,
+            z0=z0_cluster,
             frozen_mask=frozen,
             grad_mode=grad_mode,
             learning_rate=float(a_cfg["learning_rate"]),
@@ -222,8 +382,9 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             validate_every=int(a_cfg["smoke_validate_every"]),
             patience=int(a_cfg["patience"]),
             min_delta_db=float(a_cfg["min_delta_db"]),
-            gpu_budget_s=gpu_budget,
-            wall_budget_s=wall_budget,
+            seed=seed,
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
             out_dir=out_dir,
             resume=bool(args.resume),
         )
@@ -236,13 +397,14 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val,
             lower,
             upper,
+            z0=z0_cluster,
             frozen_mask=frozen,
             grad_mode=grad_mode,
             maxcor=int(l_cfg["maxcor"]),
             maxls=int(l_cfg["maxls"]),
             gtol=float(l_cfg["gtol"]),
-            gpu_budget_s=gpu_budget,
-            wall_budget_s=wall_budget,
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
             out_dir=out_dir,
             resume=bool(args.resume),
         )
@@ -253,8 +415,10 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val,
             lower,
             upper,
+            z0=z0_cluster,
             frozen_mask=frozen,
             n_particles=int(p_cfg["particles"]),
+            max_generations=int(p_cfg.get("max_generations", 4)),
             inertia=float(p_cfg["inertia"]),
             cognitive=float(p_cfg["cognitive"]),
             social=float(p_cfg["social"]),
@@ -262,8 +426,8 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             stagnation_generations=int(p_cfg["stagnation_generations"]),
             min_delta_db=float(p_cfg["min_delta_db"]),
             seed=seed,
-            gpu_budget_s=gpu_budget,
-            wall_budget_s=wall_budget,
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
             out_dir=out_dir,
             resume=bool(args.resume),
         )
@@ -277,15 +441,17 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val,
             lower,
             upper,
+            z0=z0_cluster,
             frozen_mask=frozen,
             grad_mode=grad_mode,
             pso_fraction=float(h_cfg["pso_fraction"]),
-            gpu_budget_s=gpu_budget,
-            wall_budget_s=wall_budget,
-            n_particles=int(p_cfg["particles"]),
-            adam_steps=int(a_cfg["steps"]),
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
+            n_particles=int(h_cfg.get("pso_particles", p_cfg["particles"])),
+            max_generations=int(h_cfg.get("pso_generations", p_cfg.get("max_generations", 3))),
+            adam_steps=int(h_cfg.get("adam_steps", a_cfg["steps"])),
             learning_rate=float(a_cfg["learning_rate"]),
-            validate_every=int(a_cfg["smoke_validate_every"]),
+            validate_every=min(int(a_cfg["smoke_validate_every"]), int(h_cfg.get("adam_steps", a_cfg["steps"]))),
             seed=seed,
             out_dir=out_dir,
             resume=bool(args.resume),
@@ -297,15 +463,22 @@ def cmd_fit(args: argparse.Namespace) -> dict[str, Any]:
             evaluator.evaluate_val_cats,
             group_ids=group_ids,
             categories=list(c_cfg["categories"]),
-            prior_category=str(cfg["scene"]["building_material"]),
+            prior_category=prior_cat,
             warm_starts=int(c_cfg["warm_starts"]),
             trials=int(c_cfg["trials"]),
             xi_db=float(c_cfg["xi_db"]),
             kernel_name=str(c_cfg["kernel"]),
             seed=seed,
+            gpu_budget_s=rem_gpu,
+            wall_budget_s=rem_wall,
             out_dir=out_dir,
             resume=bool(args.resume),
         )
+    if global_summary is not None:
+        result["global_phase"] = global_summary
+        result["gpu_seconds"] = float(result.get("gpu_seconds", 0.0)) + g_gpu_spent
+        result["forward_rays"] = int(result.get("forward_rays", 0)) + int(global_summary.get("forward_rays", 0))
+        result["wall_seconds"] = float(time.perf_counter() - t_fit_start)
 
     # Production scoring is a separate pass over the saved finalists.
     if method == "bo_categorical":

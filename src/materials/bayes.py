@@ -177,10 +177,10 @@ def run_continuous_bo(
 
     stop_reason = "budget_trials"
     while len(history_u) < total_target:
-        if gpu_budget_s is not None and gpu_used >= float(gpu_budget_s):
+        if history_u and gpu_budget_s is not None and gpu_used >= float(gpu_budget_s):
             stop_reason = "gpu_budget"
             break
-        if wall_budget_s is not None and (time.perf_counter() - t_wall_start) >= float(wall_budget_s):
+        if history_u and wall_budget_s is not None and (time.perf_counter() - t_wall_start) >= float(wall_budget_s):
             stop_reason = "wall_budget"
             break
 
@@ -286,6 +286,8 @@ def run_categorical_bo(
     kernel_name: str = "matern",
     seed: int = 42,
     exhaustive_limit: int = 16,
+    gpu_budget_s: float | None = None,
+    wall_budget_s: float | None = None,
     out_dir: Path | None = None,
     resume: bool = False,
 ) -> dict[str, Any]:
@@ -347,6 +349,12 @@ def run_categorical_bo(
 
     stop_reason = "exhaustive_complete" if use_exhaustive else "budget_trials"
     while len(history_a) < max_evals:
+        if history_a and gpu_budget_s is not None and gpu_used >= float(gpu_budget_s):
+            stop_reason = "gpu_budget"
+            break
+        if history_a and wall_budget_s is not None and (time.perf_counter() - t_wall_start) >= float(wall_budget_s):
+            stop_reason = "wall_budget"
+            break
         step = len(history_a)
         if step == 0:
             cand = prior_assign

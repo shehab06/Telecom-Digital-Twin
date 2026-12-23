@@ -58,34 +58,33 @@ echo 'Drive cache tests passed'
 rm -rf content/twin/data
 mkdir -p content/twin/.venv/bin
 touch src/{prepare_data,build_scene,simulator,validate,calibrate}.py tests/test_stub.py
+echo 'print("/tmp/fake-drive")' > src/save_results.py
 cat > content/twin/.venv/bin/python <<'EOF'
 #!/bin/bash
 echo "$*" >> "$HOME/steps"
-if [[ -n ${FAIL_METHOD:-} && $* == *"--method $FAIL_METHOD" ]]; then exit 17; fi
+if [[ $* == *src.materials.pipeline* ]]; then
+    echo "workers=$VDT_WORKERS" >> "$HOME/steps"
+    if [[ ${FAIL_JOINT:-0} == 1 ]]; then exit 17; fi
+fi
 EOF
 chmod +x content/twin/.venv/bin/python
 bash colab.sh test T4 1 -All
-diff -u - <(grep 'src.materials' steps) <<'EOF'
--m src.materials prepare --tx-source baseline
--m src.materials ablation
--m src.materials smoke
--m src.materials fit --method bo
--m src.materials fit --method adam
--m src.materials fit --method lbfgsb
--m src.materials fit --method pso
--m src.materials fit --method pso_adam
--m src.materials fit --method bo_categorical
--m src.materials finalize --score-production
-EOF
+[[ $(grep 'src.materials' steps) == '-m src.materials.pipeline --joint --validate-baseline' ]]
+if grep -q 'calibrate.py' steps; then exit 1; fi
 : > steps
 rm -rf content/twin/data
 rc=0
-FAIL_METHOD=adam bash colab.sh test T4 1 -All || rc=$?
+FAIL_JOINT=1 bash colab.sh test T4 1 -All || rc=$?
 [[ $rc == 17 ]]
 compgen -G 'outputs/colab/*-incomplete.zip' >/dev/null
-if grep -q finalize steps; then exit 1; fi
+if grep -q 'pytest' steps; then exit 1; fi
 : > steps
 rm -rf content/twin/data
-bash colab.sh test T4 1 -All -Joint
-[[ $(grep 'src.materials' steps) == '-m src.materials.joint' ]]
+bash colab.sh test T4 1 -All -Joint -Workers 4 -MaterialRegions 8 -RunName joint_test
+[[ $(grep 'src.materials' steps) == '-m src.materials.pipeline --joint --regions 8 --validate-baseline' ]]
+grep -qx 'workers=4' steps
+: > steps
+rm -rf content/twin/data
+bash colab.sh test T4 1 -All -Materials
+[[ $(grep 'src.materials' steps) == '-m src.materials.pipeline --validate-baseline' ]]
 echo 'Colab material runner tests passed'

@@ -234,6 +234,8 @@ def cluster_buildings(buildings: pd.DataFrame, fit_obs: pd.DataFrame, n_regions:
         raise ValueError("Need unique buildings and at least one per region")
     if fit_obs.empty or not fit_obs["split"].eq("fit").all():
         raise ValueError("Clustering requires fit observations only")
+    if "area_m2" not in buildings:
+        raise ValueError("Rebuild the scene for joint optimization. The building index lacks area_m2.")
     df = buildings.sort_values("building_id").reset_index(drop=True)
     xy = df[["centroid_x", "centroid_y"]].to_numpy(float)
     df["neighbors_100m"] = cKDTree(xy).query_ball_point(xy, 100, return_length=True) - 1

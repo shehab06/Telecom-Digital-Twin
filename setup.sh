@@ -6,11 +6,14 @@
 #   2. Installs uv (if missing) for fast standalone Python 3.11 environment management.
 #   3. Creates .venv and installs all Python dependencies from requirements.txt.
 #   4. Installs cloudflared (for Cloudflare Quick Tunnels via ./run.sh --gui --tunnel).
-#   5. Downloads the Vienna 4G dataset archive from Google Drive, unzips it,
+#   5. Downloads the Vienna 4G dataset archive from Google Drive (or restores it
+#      from mounted Google Drive at /content/drive/MyDrive/Telecom-Digital-Twin),
 #      replaces cell_info with the updated spreadsheet from Google Drive/Sheets,
-#      decompresses the BKM/GLM GeoTIFF rasters, and places all 5 required files
-#      under data/raw/.
-#   6. Verifies the environment (tmux, Python/.venv, Sionna RT GPU backend, dataset).
+#      decompresses the BKM/GLM GeoTIFF rasters, places all 5 required files
+#      under data/raw/, and caches them to mounted Google Drive for future VMs.
+#   6. Prepares the Google Drive results directory (/content/drive/MyDrive/Telecom-Digital-Twin/results)
+#      so run.sh automatically saves checkpoints, named runs, and report ZIPs to Drive.
+#   7. Verifies the environment (tmux, Python/.venv, Sionna RT GPU backend, dataset, Drive).
 #
 # Usage:
 #   ./setup.sh [OPTIONS]
@@ -32,6 +35,11 @@ FORCE_DATA=0
 SKIP_DATA=0
 SKIP_CLOUDFLARED=0
 KEEP_ARCHIVE=0
+USE_DRIVE=1
+DRIVE_MOUNT="/content/drive"
+DRIVE_ROOT="${VDT_DRIVE_DIR:-$DRIVE_MOUNT/MyDrive/Telecom-Digital-Twin}"
+DRIVE_DATASET_DIR="$DRIVE_ROOT/dataset/raw"
+DRIVE_RESULTS_DIR="$DRIVE_ROOT/results"
 
 # Colors (disabled when stdout is not a TTY)
 if [[ -t 1 ]]; then
@@ -78,6 +86,7 @@ Options:
   --skip-data           Skip dataset download & extraction
   --skip-cloudflared    Skip installing cloudflared
   --keep-archive        Save downloaded zip as ./Vienna-full-4G-dataset-main.zip
+  --no-drive            Skip caching dataset / preparing results folder on /content/drive
   --python PATH         Explicit Python interpreter for creating .venv
   -h, --help            Show this help message
 EOF
@@ -108,6 +117,7 @@ while [[ $# -gt 0 ]]; do
     --skip-data)          SKIP_DATA=1; shift ;;
     --skip-cloudflared)   SKIP_CLOUDFLARED=1; shift ;;
     --keep-archive)       KEEP_ARCHIVE=1; shift ;;
+    --no-drive)           USE_DRIVE=0; shift ;;
     *)
       write_err "Unknown option: $arg"
       usage >&2
@@ -273,12 +283,101 @@ install_cloudflared() {
   write_ok "Installed: $("$target" --version 2>&1 | head -n 1)"
 }
 
+DATASET_REL_FILES=(
+  "cell_info/cell_info_final_lte V2.xlsx"
+  "scanner/scanner_data_lte.parquet"
+  "phone/phone_data_lte.parquet"
+  "city_model/bkm_complete_31287.tif"
+  "city_model/glm_complete_31287.tif"
+)
+
+drive_mounted() {
+  [[ "$USE_DRIVE" -eq 1 ]] || return 1
+  if [[ -n "${VDT_DRIVE_DIR:-}" ]]; then
+    mkdir -p "$DRIVE_ROOT" 2>/dev/null && [[ -w "$DRIVE_ROOT" ]]
+  else
+    mountpoint -q "$DRIVE_MOUNT" 2>/dev/null && [[ -d "$DRIVE_MOUNT/MyDrive" && -w "$DRIVE_MOUNT/MyDrive" ]]
+  fi
+}
+
+dataset_ready_in() {
+  local base="$1"
+  local rel
+  for rel in "${DATASET_REL_FILES[@]}"; do
+    [[ -s "$base/$rel" ]] || return 1
+  done
+  is_valid_xlsx "$base/cell_info/cell_info_final_lte V2.xlsx"
+}
+
 dataset_ready() {
-  [[ -s "$RAW_DIR/cell_info/cell_info_final_lte V2.xlsx" ]] &&
-  [[ -s "$RAW_DIR/scanner/scanner_data_lte.parquet" ]] &&
-  [[ -s "$RAW_DIR/phone/phone_data_lte.parquet" ]] &&
-  [[ -s "$RAW_DIR/city_model/bkm_complete_31287.tif" ]] &&
-  [[ -s "$RAW_DIR/city_model/glm_complete_31287.tif" ]]
+  dataset_ready_in "$RAW_DIR"
+}
+
+copy_file_atomic() {
+  local src="$1"
+  local dst="$2"
+  local expected_size actual_size partial
+  mkdir -p "$(dirname "$dst")"
+  expected_size="$(stat -c '%s' "$src")"
+  partial="$(mktemp "$(dirname "$dst")/.copy.XXXXXXXX.partial")"
+  if cp -f "$src" "$partial"; then
+    actual_size="$(stat -c '%s' "$partial")"
+    if [[ "$actual_size" == "$expected_size" ]]; then
+      mv -f "$partial" "$dst"
+      return 0
+    fi
+  fi
+  rm -f "$partial"
+  return 1
+}
+
+setup_drive_storage() {
+  if drive_mounted; then
+    mkdir -p "$DRIVE_DATASET_DIR" "$DRIVE_RESULTS_DIR/runs"
+    write_ok "Google Drive mounted -> $DRIVE_ROOT (results will auto-save to $DRIVE_RESULTS_DIR)"
+  elif [[ "$USE_DRIVE" -eq 1 && ( -n "${COLAB_RELEASE_TAG:-}" || "$ROOT" == /content/* ) ]]; then
+    write_warn "Google Drive is not mounted at $DRIVE_MOUNT."
+    write_warn "Mount it in a Colab notebook cell before running run.sh:"
+    write_warn "  from google.colab import drive; drive.mount('/content/drive')"
+  fi
+}
+
+restore_dataset_from_drive() {
+  drive_mounted || return 1
+  dataset_ready_in "$DRIVE_DATASET_DIR" || return 1
+
+  write_step "Restoring Vienna 4G dataset from Google Drive ($DRIVE_DATASET_DIR)"
+  local rel
+  for rel in "${DATASET_REL_FILES[@]}"; do
+    echo "  Copying $rel from Drive..."
+    copy_file_atomic "$DRIVE_DATASET_DIR/$rel" "$RAW_DIR/$rel" || return 1
+  done
+  dataset_ready
+}
+
+save_dataset_to_drive() {
+  drive_mounted || return 0
+  dataset_ready || return 0
+
+  write_step "Syncing Vienna 4G dataset to Google Drive ($DRIVE_DATASET_DIR)"
+  local rel src dst src_sz dst_sz copied=0
+  for rel in "${DATASET_REL_FILES[@]}"; do
+    src="$RAW_DIR/$rel"
+    dst="$DRIVE_DATASET_DIR/$rel"
+    src_sz="$(stat -c '%s' "$src")"
+    dst_sz="$(stat -c '%s' "$dst" 2>/dev/null || echo -1)"
+    if [[ "$FORCE_DATA" -eq 0 && -s "$dst" && "$src_sz" == "$dst_sz" ]]; then
+      continue
+    fi
+    echo "  Saving $rel to Drive ($(du -h "$src" | cut -f1))..."
+    copy_file_atomic "$src" "$dst"
+    copied=$((copied + 1))
+  done
+  if [[ "$copied" -eq 0 ]]; then
+    write_ok "Google Drive dataset cache is already up to date ($DRIVE_DATASET_DIR)"
+  else
+    write_ok "Saved $copied dataset file(s) to Google Drive ($DRIVE_DATASET_DIR)"
+  fi
 }
 
 extract_drive_id() {
@@ -401,6 +500,12 @@ setup_dataset() {
 
   if [[ "$FORCE_DATA" -eq 0 ]] && dataset_ready; then
     write_ok "All 5 raw dataset files are already present under $RAW_DIR (use --force-data to re-download)."
+    save_dataset_to_drive
+    return 0
+  fi
+
+  if [[ "$FORCE_DATA" -eq 0 ]] && restore_dataset_from_drive; then
+    write_ok "Dataset restored from Google Drive -> $RAW_DIR"
     return 0
   fi
 
@@ -450,6 +555,7 @@ setup_dataset() {
   fi
 
   write_ok "Dataset ready under $RAW_DIR"
+  save_dataset_to_drive
 }
 
 verify_environment() {
@@ -479,19 +585,37 @@ print(f'  sionna-rt:   active variant={mi.variant()}, cuda={bool(dr.has_backend(
       "$RAW_DIR/city_model/glm_complete_31287.tif" | sed 's/^/    /'
   fi
 
+  if drive_mounted; then
+    echo "  Drive root:  $DRIVE_ROOT"
+    echo "  Drive data:  $DRIVE_DATASET_DIR"
+    echo "  Drive out:   $DRIVE_RESULTS_DIR"
+    local saved_runs
+    saved_runs="$(find "$DRIVE_RESULTS_DIR/runs" -mindepth 1 -maxdepth 1 -type d -printf '%f ' 2>/dev/null || true)"
+    if [[ -n "$saved_runs" ]]; then
+      echo "  Saved runs:  $saved_runs"
+    fi
+  fi
+
   cat <<'EOF'
 
 Setup complete! Next steps:
-  1. Run the full pipeline (inside tmux if you want it to persist):
+  1. Run joint global -> cluster material optimization (auto-saves to Google Drive):
        tmux new -s twin
-       ./run.sh --all
+       ./run.sh --run-name joint_v1 --joint --workers 4
 
-  2. Launch the 3D & What-If GUI with a public Cloudflare Quick Tunnel:
-       ./run.sh --gui --tunnel
+  2. Or run all 5 material optimization methods (15 min cap each, auto-saves to Drive):
+       ./run.sh --run-name mat_v5 --materials --workers 4
+
+  3. Resume an interrupted run on a fresh Colab VM (auto-restores from Drive):
+       ./run.sh --run-name joint_v1 --joint --resume --workers 4
+
+  4. Launch the 3D & What-If GUI (auto-restores from Drive if needed):
+       ./run.sh --run-name joint_v1 --gui --tunnel
 EOF
 }
 
 # Run all setup steps
+setup_drive_storage
 install_system_packages
 install_uv_if_missing
 setup_python_env

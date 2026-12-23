@@ -39,6 +39,7 @@ def run_adam(
     patience: int = 3,
     min_delta_db: float = 0.05,
     fd_step: float = 1e-2,
+    seed: int = 42,
     gpu_budget_s: float | None = None,
     wall_budget_s: float | None = None,
     out_dir: Path | None = None,
@@ -49,6 +50,8 @@ def run_adam(
     hi = np.asarray(upper, dtype=np.float64).ravel()
     dim = len(lo)
     frozen = list(frozen_mask) if frozen_mask is not None else [False] * dim
+    active = [i for i in range(dim) if not frozen[i] and hi[i] > lo[i]]
+    rng = np.random.default_rng(int(seed))
     z = np.zeros(dim, dtype=np.float64) if z0 is None else np.clip(np.asarray(z0, dtype=np.float64).ravel(), lo, hi)
     m = np.zeros(dim, dtype=np.float64)
     v = np.zeros(dim, dtype=np.float64)
@@ -82,6 +85,8 @@ def run_adam(
         gpu_used = float(saved["gpu_seconds"])
         forward_rays = int(saved["forward_rays"])
         backward_passes = int(saved["backward_passes"])
+        if "rng_state" in saved:
+            rng.bit_generator.state = saved["rng_state"]
 
     method_label = "adam" if grad_mode == "ad" else "adam_fd"
 
@@ -107,6 +112,7 @@ def run_adam(
                 "gpu_seconds": float(gpu_used),
                 "forward_rays": int(forward_rays),
                 "backward_passes": int(backward_passes),
+                "rng_state": rng.bit_generator.state,
             },
         )
 
@@ -122,7 +128,11 @@ def run_adam(
         if gpu_budget_s is not None and gpu_used >= float(gpu_budget_s):
             stop_reason = "gpu_budget"
             break
-        if wall_budget_s is not None and (time.perf_counter() - t_wall_start) >= float(wall_budget_s):
+        elapsed_wall = time.perf_counter() - t_wall_start
+        if wall_budget_s is not None and (
+            elapsed_wall >= float(wall_budget_s)
+            or (step > 0 and elapsed_wall + 0.5 * (elapsed_wall / step) >= float(wall_budget_s))
+        ):
             stop_reason = "wall_budget"
             break
 
@@ -149,9 +159,23 @@ def run_adam(
                 forward_rays += int(r_fd.forward_rays)
                 return float(r_fd.loss_f)
 
-            grad, _ = compute_centered_fd_gradient(
-                _loss_only, z, lo, hi, step=float(fd_step), frozen_mask=frozen
-            )
+            if len(active) <= 4:
+                grad, _ = compute_centered_fd_gradient(
+                    _loss_only, z, lo, hi, step=float(fd_step), frozen_mask=frozen
+                )
+            else:
+                # 2-eval SPSA avoids 2*D forward passes in high-dimensional FD fallback.
+                delta = np.zeros(dim, dtype=np.float64)
+                delta[active] = rng.choice((-1.0, 1.0), size=len(active))
+                z_plus = np.clip(z + float(fd_step) * delta, lo, hi)
+                z_minus = np.clip(z - float(fd_step) * delta, lo, hi)
+                f_plus = _loss_only(z_plus)
+                f_minus = _loss_only(z_minus)
+                grad = np.zeros(dim, dtype=np.float64)
+                for i in active:
+                    denom = float(z_plus[i] - z_minus[i])
+                    if abs(denom) > 1e-12:
+                        grad[i] = (f_plus - f_minus) / denom
 
         if not math.isfinite(loss_f) or not np.all(np.isfinite(grad)):
             stop_reason = "nonfinite_gradient"

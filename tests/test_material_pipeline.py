@@ -64,8 +64,10 @@ def test_worker_retry_after_draining(monkeypatch):
     assert calls[-2:] == [(2, False), (3, False)]
 
 
-def test_shell_dispatch(tmp_path):
+def test_shell_dispatch(tmp_path, monkeypatch):
     """Use a fake interpreter so the actual Bash entry point runs without a GPU."""
+    monkeypatch.setenv("VDT_COLAB", "0")
+    monkeypatch.delenv("COLAB_RELEASE_TAG", raising=False)
     root = Path(__file__).resolve().parents[1]
     script = tmp_path / "run.sh"
     script.write_bytes((root / "run.sh").read_bytes())
@@ -85,7 +87,7 @@ fi
     python.chmod(0o755)
 
     def invoke(*args):
-        return subprocess.run(["bash", script.name, *args], cwd=tmp_path, capture_output=True, text=True)
+        return subprocess.run(["bash", script.name, "--no-save-results", *args], cwd=tmp_path, capture_output=True, text=True)
 
     for invalid in ["0", "-1", "2.5", "auto"]:
         assert invoke("--workers", invalid, "--all").returncode != 0
@@ -98,6 +100,16 @@ fi
     result = invoke("--run-name", "fresh", "--materials", "--resume", "--workers", "2")
     assert "CMD 2 fresh -m src.materials.pipeline --resume" in result.stdout
     assert "--gui-only" in result.stdout and "prepare_data.py" not in result.stdout
+    result = invoke("--joint", "--workers", "4", "--material-regions", "8", "--run-name", "fresh")
+    assert "CMD 4 fresh -m src.materials.pipeline --joint --regions 8" in result.stdout
+    assert "prepare_data.py" in result.stdout and "build_scene.py" in result.stdout
+    assert "calibrate.py" not in result.stdout and "src.materials.joint" not in result.stdout
+    result = invoke("--joint", "--materials", "--all", "--workers=4")
+    assert result.stdout.count("src.materials.pipeline") == 1
+    assert "--joint --validate-baseline" in result.stdout and "calibrate.py" not in result.stdout
+    result = invoke("--joint", "--run-name", "fresh", "--resume", "--workers=2")
+    assert "CMD 2 fresh -m src.materials.pipeline --joint --resume" in result.stdout
+    assert "prepare_data.py" not in result.stdout
     result = invoke("--workers", "8", "--all")
     assert "CMD 8" in result.stdout and "calibrate.py" in result.stdout
     assert "src.materials.pipeline" not in result.stdout
@@ -132,7 +144,7 @@ def _fixture(tmp_path, monkeypatch):
     i = np.arange(len(coords))
     pd.DataFrame(dict(building_id=i, face_start=i*12, face_end=i*12+12, vertex_start=i*8,
                       vertex_end=i*8+8, centroid_x=np.array(coords)[:, 0],
-                      centroid_y=np.array(coords)[:, 1], roof_height_m=10.)).to_parquet(
+                      centroid_y=np.array(coords)[:, 1], roof_height_m=10., area_m2=100.)).to_parquet(
         scene / "building_index.parquet")
     return cfg
 
@@ -245,3 +257,137 @@ def test_failed_fit_does_not_cancel_other_methods(tmp_path, monkeypatch):
     assert set(calls) == set(pipeline.METHODS)
     assert calls.count("bo") == 2 and calls.count("pso_adam") == 1
     assert not list(tmp_path.rglob("fit_done.json"))
+
+
+@pytest.mark.parametrize("material_gain", [3., 0.])
+def test_joint_production_and_gui(tmp_path, monkeypatch, material_gain):
+    """Keep the first calibration separate from the TX-matched material control."""
+    from src.materials import joint
+    from src.materials.forward import EvalResult
+
+    cfg = _fixture(tmp_path, monkeypatch)
+    cfg["material_optimization"] = {"joint": {"cycles": 2, "generations": 1}}
+    paths = cfg["paths"]
+    root = paths["materials_dir"]
+    work = paths["outputs_dir"] / "paired_study"
+    monkeypatch.setenv("VDT_WORKERS", "1")
+    monkeypatch.setattr("src.validate.gpd.read_file", lambda *_: None)
+    events = []
+
+    def calibrate(cfg, fit_scanner_df, save_dir, suppress_validation, material_state_path=None):
+        assert cfg["rf"]["feeder_loss_db"] == 0 and suppress_validation
+        assert fit_scanner_df.split.eq("fit").all()
+        events.append("recalibrate" if material_state_path else "initial")
+        if material_state_path:
+            assert any(load_material_state(material_state_path)["latent_vector"])
+        save_dir.mkdir(parents=True)
+        cells = pd.read_parquet(paths["cells_parquet"]).assign(rs_power_dbm=5. if material_state_path else 6.)
+        dest = save_dir / "calibrated_cells_4km.parquet"
+        cells.to_parquet(dest)
+        (save_dir / "calibration_offsets.csv").touch()
+        return {"calibrated_cells_path": str(dest)}
+
+    class FakePanel:
+        def __init__(self, cfg, *, group_ids, obs_df, cells_df, **kw):
+            self.rt_cfg = cfg["ray_tracing"].copy()
+            self.val_by_e = self.fit_by_e = {6250: obs_df}
+            self.power = cells_df.rs_power_dbm.iloc[0]
+            assert obs_df.rs_power_dbm.eq(self.power).all()
+            assert cfg["rf"]["feeder_loss_db"] == 4
+            assert len(group_ids) == 6
+
+        def evaluate_fit(self, z):
+            assert self.rt_cfg["samples_per_tx"] == 250000
+            return EvalResult(loss_f=20 - float(np.linalg.norm(z)))
+
+        def evaluate_val(self, z, seed):
+            assert seed in (42, 43)
+            # Default profile alone rejects every material change.
+            sign = 1 if seed == 42 and self.rt_cfg["max_depth"] == 3 else -1
+            score = self.power + sign * float(np.linalg.norm(z))
+            return EvalResult(loss_f=score, val_j=score, hit_rate_pct=95)
+
+    def simulate(cfg, save_dir, cells_df_override, material_state_path, rt_overrides, **kwargs):
+        state = load_material_state(material_state_path)
+        method, seed = state["method"], rt_overrides["seed"]
+        events.append((method, seed))
+        assert cells_df_override.rs_power_dbm.eq(6. if method == "control" else 5.).all()
+        assert bool(any(state["latent_vector"])) == (method == "joint")
+        save_dir.mkdir(exist_ok=True)
+        cells_df_override.assign(slice_idx=0, earfcn=cells_df_override.channel_number).to_parquet(
+            save_dir / "tx_manifest.parquet")
+        for band in cfg["rf"]["earfcns"]:
+            pg = 1e-8 * (10 ** (-material_gain / 10) if method == "joint" else 1.)
+            np.save(save_dir / f"path_gain_earfcn_{band}.npy", np.full((1, 100, 100), pg))
+
+    monkeypatch.setattr(pipeline, "run_calibration", calibrate)
+    monkeypatch.setattr(joint, "run_calibration", calibrate)
+    monkeypatch.setattr(joint, "SionnaMaterialEvaluator", FakePanel)
+    monkeypatch.setattr(pipeline, "run_simulation", simulate)
+    pipeline.run_pipeline(cfg, joint=True)
+    assert events == ["initial", ("control", 42), ("control", 43), "recalibrate",
+                      ("joint_control", 42), ("joint_control", 43), ("joint", 42), ("joint", 43)]
+    rows = pd.read_csv(work / "comparison.csv").query("earfcn == 'All' and scope == 'paired'")
+    for name, gain in [("overall", material_gain + 1), ("materials_only", material_gain)]:
+        part = rows[rows.comparison == name]
+        assert set(part.seed) == {42, 43}
+        np.testing.assert_allclose(part.mae_gain, gain, atol=1e-5)
+        np.testing.assert_allclose(part.rmse_gain, gain, atol=1e-5)
+    report = json.loads((root / "comparison.json").read_text())
+    assert report["winner_method"] == ("joint" if material_gain else "control")
+    assert report["holdout_unlocked"] is False
+    assert (root / "joint/final/validation_metrics.json").exists()
+    assert pd.read_csv(root / "joint/groups.csv").group_id.nunique() == 6
+    assert pd.read_csv(root / "joint/sweep.csv").groupby("stage").size().eq(8).all()
+    events.clear()
+    pipeline.run_pipeline(cfg, joint=True, resume=True)
+    assert events == []
+    with pytest.raises(ValueError, match="inputs changed"):
+        pipeline.run_pipeline(cfg, resume=True)
+    monkeypatch.setenv("VDT_RUN_NAME", "study")
+    paths["web_dir"].mkdir(exist_ok=True)
+    from src.app import AppState
+    state = AppState(cfg)
+    assert state.base_source == ("materials_joint" if material_gain else "calibrated")
+    assert "materials_joint_control" in state.available_sources()
+    state.switch_base("materials_joint")
+    assert state.engine.material_state["method"] == "joint"
+    stats = state.compute_comparison("simulated", "materials_joint_control", "rsrp", "all")
+    assert stats["mae_db"] == pytest.approx(material_gain, abs=1e-4)
+
+
+def test_drive_persistence_sync_and_restore(tmp_path, monkeypatch):
+    from src import save_results
+
+    monkeypatch.setattr(save_results, "ROOT", tmp_path)
+    save_results._synced.clear()
+    drive_dir = tmp_path / "fake_drive"
+    monkeypatch.setenv("VDT_RESULTS_DIR", str(drive_dir))
+    target = save_results.destination()
+    save_results.prepare_run(target, "joint_v1", "start")
+    remote = target / "runs" / "joint_v1"
+    monkeypatch.setenv("VDT_PERSIST_DIR", str(remote))
+
+    local = tmp_path / "outputs" / "runs" / "joint_v1"
+    (local / "paired_study").mkdir(parents=True)
+    (local / "config_snapshot.yaml").write_text("domain: {}\n")
+    (local / "paired_study" / "comparison.csv").write_text("a,b\n1,2\n")
+    (local / "paired_study" / "prepared.json").write_text("{}")
+    (local / "paired_study" / "_worker_0.npy").write_bytes(b"scratch")
+    (local / "paired_study" / "state.json.tmp.123").write_text("tmp")
+    save_results.sync_run(local)
+
+    assert (remote / "config_snapshot.yaml").is_file()
+    assert (remote / "paired_study" / "comparison.csv").is_file()
+    assert (remote / "paired_study" / "prepared.json").is_file()
+    assert not (remote / "paired_study" / "_worker_0.npy").exists()
+    assert not (remote / "paired_study" / "state.json.tmp.123").exists()
+
+    # Fresh VM restore ignores stale .partial files and restores the run folder.
+    (remote / "paired_study" / "aborted.partial").write_text("partial")
+    import shutil
+    shutil.rmtree(local)
+    save_results.prepare_run(target, "joint_v1", "restore")
+    assert (local / "config_snapshot.yaml").is_file()
+    assert (local / "paired_study" / "comparison.csv").read_text() == "a,b\n1,2\n"
+    assert not (local / "paired_study" / "aborted.partial").exists()

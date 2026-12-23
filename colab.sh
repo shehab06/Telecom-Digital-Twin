@@ -22,16 +22,24 @@ case $1 in
     stop|status) exec colab "$1" -s "$session" ;;
 esac
 
-pipeline=() gui=0 all=0 setup=0 reports=0
+pipeline=() gui=0 all=0 setup=0 reports=0 materials=0 resume=0
 for arg in "$@"; do
     case $arg in
         -All) all=1; reports=1 ;;
+        -Joint|-Materials) materials=1; reports=1 ;;
+        -Resume) resume=1 ;;
         -Setup) setup=1 ;;
         -Gui) gui=1; continue ;;
         -Simulate|-Validate|-Calibrate) reports=1 ;;
     esac
     pipeline+=("$arg")
 done
+# Keep the Colab one-command workflow, using the same calibrated study as SSH.
+if (( all && !materials )); then pipeline+=(-Joint); materials=1; fi
+if (( materials )) && [[ " $* " != *" -RunName "* ]]; then
+    if (( resume )); then echo 'Resume needs -RunName NAME' >&2; exit 2; fi
+    pipeline+=(-RunName "study_$(date -u +%Y%m%d_%H%M%S)")
+fi
 inputs=("data/raw/cell_info/cell_info_final_lte V2.xlsx"
         data/raw/{scanner/scanner,phone/phone}_data_lte.parquet)
 inputs+=(data/raw/city_model/{bkm,glm}_complete_31287.tif)
@@ -53,12 +61,12 @@ done
 key="$tools/id_ed25519"
 [[ -f $key ]] || ssh-keygen -q -t ed25519 -N '' -f "$key"
 if ! colab status -s "$session"; then
-    if (( !all && !setup )) && [[ " $* " != *" -Prepare "* ]]; then
+    if (( !all && !materials && !setup )) && [[ " $* " != *" -Prepare "* ]]; then
         echo 'No active runtime. Start with .\run.ps1 -All -KeepSession first.' >&2
         exit 1
     fi
     colab new -s "$session" --gpu "$gpu"
-    if (( all && !keep )); then
+    if (( (all || materials) && !keep )); then
         trap 'colab stop -s "$session"' EXIT
     fi
 fi
@@ -99,7 +107,7 @@ if (( !gui || all || setup || reports )) || [[ " $* " == *" -Prepare "* || " $* 
     run_pipeline "${pipeline[@]}" || pipeline_rc=$?
 fi
 if (( pipeline_rc )); then
-    (( all )) || exit "$pipeline_rc"
+    (( all || materials )) || exit "$pipeline_rc"
     echo "Pipeline failed (exit $pipeline_rc). Attempting to download partial results." >&2
 fi
 if (( reports )); then
@@ -115,9 +123,10 @@ if (( pipeline_rc )); then exit "$pipeline_rc"; fi
 if (( gui )); then
     # Keep the unauthenticated GUI private: forward only the local loopback port.
     gui_args=()
-    for arg in "${pipeline[@]}"; do
-        case $arg in -All|-Joint|-Setup|-Test|-Prepare|-BuildScene|-Simulate|-Validate|-Calibrate|-ListRuns) continue ;; esac
-        gui_args+=("$arg")
+    for ((i=0; i<${#pipeline[@]}; i++)); do
+        case ${pipeline[i]} in
+            -RunName|-Config) gui_args+=("${pipeline[i]}" "${pipeline[i+1]}") ;;
+        esac
     done
     printf -v command ' %q' bash run.sh -Gui --host 127.0.0.1 --port 8000 "${gui_args[@]}"
     echo "Open http://localhost:8000 once the remote server starts."

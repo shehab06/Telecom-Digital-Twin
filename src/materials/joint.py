@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,11 +13,14 @@ import pandas as pd
 from src.calibrate import run_calibration
 from src.config import load_config, resolve_material_optimization_config
 from src.materials.forward import SionnaMaterialEvaluator
+from src.materials.joint_workers import JointPanel
 from src.materials.observations import prepare_observations
 from src.materials.pso import run_pso
 from src.materials.scene import cluster_buildings, export_partitioned_scene, load_building_index
 from src.materials.state import (atomic_write_json, build_material_state, file_sha256,
-                                 latent_bounds_for_groups, save_material_state)
+                                 latent_bounds_for_groups, load_material_state, save_material_state)
+from src.save_results import sync_run
+from src.workers import worker_count
 
 
 def expand_global(z, groups):
@@ -39,7 +44,13 @@ def panel(cfg, mat, scene, groups, observations, cells):
 
 
 def optimize(ev, cfg, mat, start, global_fit, seed, folder, generations):
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    summary_path = folder / "summary.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text())
+        if summary["initial_z"] != np.asarray(start).tolist():
+            raise ValueError("PSO start changed on resume")
+        return expand_global(summary["best_val_z"], len(ev.group_ids)) if global_fit else np.asarray(summary["best_val_z"])
     n = len(ev.group_ids)
     lo, hi, frozen = latent_bounds_for_groups(
         1 if global_fit else n, cfg["scene"]["building_scattering_coefficient"],
@@ -52,33 +63,18 @@ def optimize(ev, cfg, mat, start, global_fit, seed, folder, generations):
     summary = run_pso(
         lambda x: ev.evaluate_fit(expand(x)), lambda x: ev.evaluate_val(expand(x)),
         lo, hi, z0=start, frozen_mask=frozen, n_particles=pso["particles"],
+        evaluate_batch=lambda zs: ev.evaluate_batch([expand(z) for z in zs]),
+        batch_size=worker_count(), resume=True,
+        checkpoint_callback=lambda: sync_run(cfg["paths"]["outputs_dir"]),
         max_generations=generations, seed=seed, out_dir=folder,
         inertia=pso["inertia"], cognitive=pso["cognitive"], social=pso["social"],
         vmax=pso["vmax"], stagnation_generations=pso["stagnation_generations"],
         min_delta_db=pso["min_delta_db"], gpu_budget_s=mat["benchmark"]["gpu_seconds"],
         wall_budget_s=mat["benchmark"]["wall_seconds"])
     summary["initial_z"] = np.asarray(start).tolist()
-    atomic_write_json(folder / "summary.json", summary)
+    atomic_write_json(summary_path, summary)
+    sync_run(cfg["paths"]["outputs_dir"])
     return expand(np.asarray(summary["best_val_z"]))
-
-
-def sweep(ev, z, label, profiles, seeds, records, destination):
-    original = ev.rt_cfg.copy()
-    try:
-        for samples, depth in profiles:
-            ev.rt_cfg.update(samples_per_tx=samples, max_depth=depth)
-            for seed in seeds:
-                result = ev.evaluate_val(z, seed=seed)
-                if not np.isfinite([result.val_j, result.hit_rate_pct]).all():
-                    raise ValueError("Nonfinite validation result")
-                records.append(dict(stage=label, samples_per_tx=samples, max_depth=depth,
-                                    seed=seed, mae_db=result.val_j, hit_pct=result.hit_rate_pct,
-                                    seconds=result.gpu_seconds, rays=result.forward_rays))
-                pd.DataFrame(records).to_csv(destination, index=False)
-                print(f"{label} {samples} rays/TX depth={depth} seed={seed}: "
-                      f"MAE={result.val_j:.4f} dB hits={result.hit_rate_pct:.2f}%", flush=True)
-    finally:
-        ev.rt_cfg = original
 
 
 def run(cfg, args):
@@ -88,7 +84,6 @@ def run(cfg, args):
     seeds = list(mat["acceptance"]["seeds"])
     if not seeds:
         raise ValueError("At least one validation seed is required")
-    profiles = sorted({(s, d) for s in args.samples for d in args.depths})
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     root = paths["materials_dir"] / "joint" / stamp
     root.mkdir(parents=True)
@@ -109,84 +104,180 @@ def run(cfg, args):
     mesh = export_partitioned_scene(
         buildings_ply=directory / "buildings.ply", terrain_ply=directory / "terrain.ply",
         groups_df=grouped, group_ids=groups, scene_cfg=cfg["scene"], out_scene_dir=scene.parent)
+    return _alternate(cfg, mat, args, root, groups, scene, mesh, fit, obs, split,
+                      paths["cells_parquet"], calibrated=False)
+
+
+def fit_joint(cfg, inputs, fit):
+    """Continue the named calibration-first campaign with a fixed split and scene."""
+    paths = cfg["paths"]
+    root = paths["materials_dir"] / "joint"
+    shared = root.parent / "shared"
+    root.mkdir(exist_ok=True)
+    mat = inputs["resolved_config"]
+    args = argparse.Namespace(**mat["joint"], regions=len(inputs["group_ids"]), sweep_only=False)
+    initial = paths["calibrated_dir"] / "calibrated_cells_4km.parquet"
+    obs = pd.read_parquet(shared / "observations.parquet")
+    pd.read_parquet(shared / "groups.parquet").to_csv(root / "groups.csv", index=False)
+    _alternate(cfg, mat, args, root, inputs["group_ids"], shared / "scene/scene.xml",
+               inputs["partition"], fit, obs, inputs["split"], initial, calibrated=True)
+    return paths["outputs_dir"] / json.loads((root / "summary.json").read_text())["tx_table"]
+
+
+def _alternate(cfg, mat, args, root, groups, scene, mesh, fit, obs, split, initial, *, calibrated):
+    paths = cfg["paths"]
+    seed = int(mat["seed"])
+    seeds = list(mat["acceptance"]["seeds"])
+    profiles = sorted({(s, d) for s in args.samples for d in args.depths})
+    if not seeds or not profiles or min(args.samples) < 1 or min(args.depths) < 0:
+        raise ValueError("Joint calibration needs valid validation profiles and seeds")
     rt = dict(cfg["ray_tracing"])
     for key in ("samples_per_tx", "max_depth"):
         if mat["search"].get(key) is not None:
             rt[key] = mat["search"][key]
     search_cfg = {**cfg, "ray_tracing": rt}
-    ev = panel(search_cfg, mat, scene, groups, obs, cells)
-    atomic_write_json(root / "experiment.json", dict(
-        args=vars(args), split=split, domain=cfg["domain"], search_rt=rt, materials=mat,
-        panel={str(ch): frame.cell_id.tolist() for ch, frame in ev.tx_by_e.items()},
-        counts=grouped.group_id.value_counts().to_dict(), holdout_unlocked=False))
+    if calibrated:
+        # Keep the same calibration protocol as the initial fit, including its loss convention.
+        search_cfg = {**search_cfg, "rf": {**cfg["rf"], "feeder_loss_db": 0.0}}
+    panel_cfg = {**cfg, "ray_tracing": rt}
 
-    def save_stage(label, z, tx_path):
+    def open_panel(tx):
+        return JointPanel(panel, (panel_cfg, mat, scene, groups, obs, pd.read_parquet(tx)),
+                          groups, profiles, seeds, mat["pso"]["particles"])
+
+    def save_stage(label, z, tx, method=None):
         state = build_material_state(
-            method=label, group_ids=groups, earfcns=cfg["rf"]["earfcns"],
+            method=method or label, group_ids=groups, earfcns=cfg["rf"]["earfcns"],
             prior_material=cfg["scene"]["building_material"],
             prior_scattering=cfg["scene"]["building_scattering_coefficient"],
             latent_vector=z, scene_xml_rel=scene.relative_to(paths["outputs_dir"]).as_posix(),
             split_sha256=split["split_sha256"], scene_sha256=mesh["scene_sha256"],
-            tx_source="baseline" if tx_path == paths["cells_parquet"] else "calibrated",
-            tx_sha256=file_sha256(tx_path))
-        return save_material_state(state, root / label / "state.json")
+            tx_source="baseline" if tx == paths["cells_parquet"] else "calibrated",
+            tx_sha256=file_sha256(tx))
+        folder = root.parent / method if method else root / label
+        return save_material_state(state, folder / "state.json")
 
-    z = np.zeros(3 * len(groups))
-    tx_path = paths["cells_parquet"]
-    state_path = save_stage("control", z, tx_path)
-    records = []
+    def tx_name(tx):
+        return "baseline" if tx == paths["cells_parquet"] else str(tx.relative_to(paths["outputs_dir"]))
+
+    def check_tx(name, digest):
+        tx = paths["cells_parquet"] if name == "baseline" else paths["outputs_dir"] / name
+        if file_sha256(tx) != digest:
+            raise ValueError("Joint transmitter table changed since checkpoint")
+        return tx
+
     csv = root / "sweep.csv"
-    sweep(ev, z, "control", profiles, seeds, records, csv)
-    if args.sweep_only:
-        return root
+    records = pd.read_csv(csv).to_dict("records") if csv.exists() else []
 
-    history = []
-    best = float(ev.evaluate_val(z).val_j)
+    def record(label, result):
+        records[:] = [row for row in records if row["stage"] != label]
+        records.extend(dict(stage=label, **row) for row in result.extra["sweep"])
+        tmp = csv.with_suffix(".tmp")
+        pd.DataFrame(records).to_csv(tmp, index=False)
+        tmp.replace(csv)
+        print(f"[joint] {label} mean validation MAE={result.val_j:.4f} dB", flush=True)
+
+    history_path = root / "history.json"
+    history = json.loads(history_path.read_text()) if history_path.exists() else []
+    z = np.zeros(3 * len(groups))
     global_z = np.zeros(3)
-    for cycle in range(1, args.cycles + 1):
+    tx_path = initial
+    state_path = save_stage("control", z, tx_path)
+    if history:
+        last = history[-1]
+        state_path = root / last["state"]
+        saved = load_material_state(state_path)
+        if saved["state_sha256"] != last["state_sha256"]:
+            raise ValueError("Joint material state changed since checkpoint")
+        tx_path = check_tx(last["tx_table"], saved["tx_sha256"])
+        z = np.asarray(saved["latent_vector"])
+        global_z = np.asarray(last["global_z"])
+        best = last["selected_db"]
+    else:
+        with open_panel(initial) as ev:
+            control = ev.evaluate_val(z)
+            best = control.val_j
+            record("control", control)
+            atomic_write_json(root / "experiment.json", dict(
+                args=vars(args), split=split, domain=cfg["domain"], search_rt=rt, materials=mat,
+                counts=pd.read_csv(root / "groups.csv").group_id.value_counts().to_dict(),
+                holdout_unlocked=False, initial_tx=tx_name(initial)))
+            sync_run(paths["outputs_dir"])
+            if args.sweep_only:
+                return root
+
+    for cycle in range(len(history) + 1, args.cycles + 1):
+        if history and history[-1]["stopped"]:
+            break
         previous = best
         prefix = f"cycle_{cycle}"
-        print(f"{prefix}: fit-only TX calibration with {state_path}", flush=True)
-        del ev
-        # Search absolute offsets from measured geometry every time to prevent bound drift.
-        cal = run_calibration(search_cfg, fit_scanner_df=fit, save_dir=root / prefix / "tx",
-                              suppress_validation=True, material_state_path=state_path)
-        candidate_tx = Path(cal["calibrated_cells_path"])
-        ev = panel(search_cfg, mat, scene, groups, obs, pd.read_parquet(candidate_tx))
-        tx_score = float(ev.evaluate_val(z).val_j)
-        if tx_score < best:
-            tx_path, best = candidate_tx, tx_score
-        else:
-            del ev
-            ev = panel(search_cfg, mat, scene, groups, obs, pd.read_parquet(tx_path))
-        tx_best = best
-        save_stage(f"{prefix}/after_tx", z, tx_path)
-        sweep(ev, z, f"{prefix}/after_tx", profiles, seeds, records, csv)
-        print(f"{prefix}: global PSO, then regional PSO", flush=True)
-        global_vector = optimize(ev, search_cfg, mat, global_z, True, seed + cycle,
-                                 root / prefix / "global", args.generations)
-        global_z = global_vector[:3].copy()
-        regional = optimize(ev, search_cfg, mat, global_vector, False, seed + cycle,
-                            root / prefix / "regional", args.generations)
-        scores = {}
-        for name, vector in (("global", global_vector), ("regional", regional)):
-            label = f"{prefix}/{name}"
-            scores[name] = float(ev.evaluate_val(vector).val_j)
-            save_stage(label, vector, tx_path)
-            sweep(ev, vector, label, profiles, seeds, records, csv)
-            if scores[name] < best:
-                z, best = vector.copy(), scores[name]
-        state_path = save_stage(f"{prefix}/selected", z, tx_path)
-        history.append(dict(cycle=cycle, before_db=previous, proposed_tx_db=tx_score,
+        folder = root / prefix
+        # Cycle one already has a bounded TX calibration in the named workflow.
+        candidate = tx_path
+        if cycle > 1 or not calibrated:
+            tx_marker = folder / "tx_done.json"
+            if tx_marker.exists():
+                done = json.loads(tx_marker.read_text())
+                candidate = check_tx(done["tx_table"], done["tx_sha256"])
+            else:
+                print(f"[joint] {prefix} recalibrating with selected materials", flush=True)
+                cal = run_calibration(search_cfg, fit_scanner_df=fit, save_dir=folder / "tx",
+                                      suppress_validation=True, material_state_path=state_path)
+                candidate = Path(cal["calibrated_cells_path"])
+                atomic_write_json(tx_marker, dict(tx_table=tx_name(candidate), tx_sha256=file_sha256(candidate)))
+                sync_run(paths["outputs_dir"])
+
+        with ExitStack() as stack:
+            ev = stack.enter_context(open_panel(candidate))
+            if cycle == 1 and calibrated:
+                # The initial calibrated control was just scored on this exact grid.
+                ev.cache[tuple(z)] = control
+            proposed = ev.evaluate_val(z)
+            if candidate != tx_path:
+                record(f"{prefix}/proposed_tx", proposed)
+                if proposed.val_j < best:
+                    tx_path, best = candidate, proposed.val_j
+                else:
+                    stack.close()
+                    ev = stack.enter_context(open_panel(tx_path))
+            tx_best = best
+            save_stage(f"{prefix}/after_tx", z, tx_path)
+            record(f"{prefix}/after_tx", ev.evaluate_val(z))
+            start_z = z.copy()
+            global_vector = optimize(ev, panel_cfg, mat, global_z, True, seed + cycle,
+                                     folder / "global", args.generations)
+            global_z = global_vector[:3].copy()
+            regional = optimize(ev, panel_cfg, mat, global_vector, False, seed + cycle,
+                                folder / "regional", args.generations)
+            scores = {}
+            for name, vector in (("global", global_vector), ("regional", regional)):
+                label = f"{prefix}/{name}"
+                result = ev.evaluate_val(vector)
+                scores[name] = result.val_j
+                save_stage(label, vector, tx_path)
+                record(label, result)
+                if result.val_j < best:
+                    z, best = vector.copy(), result.val_j
+            state_path = save_stage(f"{prefix}/selected", z, tx_path)
+            record("selected", ev.evaluate_val(z))
+        history.append(dict(cycle=cycle, before_db=previous, proposed_tx_db=proposed.val_j,
                             after_tx_db=tx_best, global_db=scores["global"], regional_db=scores["regional"],
-                            selected_db=best, tx_table=str(tx_path.relative_to(paths["outputs_dir"]))
-                            if tx_path != paths["cells_parquet"] else "baseline",
-                            state=state_path.relative_to(root).as_posix()))
-        atomic_write_json(root / "history.json", history)
-        if previous - best <= args.min_delta:
-            break
+                            selected_db=best, tx_table=tx_name(tx_path), global_z=global_z.tolist(),
+                            state=state_path.relative_to(root).as_posix(),
+                            state_sha256=load_material_state(state_path)["state_sha256"],
+                            stopped=previous - best <= args.min_delta or np.array_equal(start_z, z)))
+        atomic_write_json(history_path, history)
+        sync_run(paths["outputs_dir"])
+
     pd.read_parquet(tx_path).to_csv(root / "selected_cells.csv", index=False)
-    sweep(ev, z, "selected", profiles, seeds, records, csv)
+    if calibrated:
+        save_stage("", z, tx_path, method="joint")
+        if tx_path != initial:
+            save_stage("", np.zeros_like(z), tx_path, method="joint_control")
+        atomic_write_json(root / "summary.json", dict(
+            method="joint", best_val_j=best, tx_table=tx_name(tx_path), cycles=len(history),
+            tx_sha256=file_sha256(tx_path), selection="mean over matched profiles and seeds"))
+        sync_run(paths["outputs_dir"])
     return root
 
 
@@ -194,8 +285,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--run-name")
     p.add_argument("--regions", type=int, default=6)
-    p.add_argument("--cycles", type=int, default=3)
-    p.add_argument("--generations", type=int, default=12)
+    p.add_argument("--cycles", type=int, default=2)
+    p.add_argument("--generations", type=int, default=5)
     p.add_argument("--min-delta", type=float, default=0.05)
     p.add_argument("--samples", type=int, nargs="+", default=[250000, 500000])
     p.add_argument("--depths", type=int, nargs="+", default=[3, 5])

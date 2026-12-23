@@ -123,6 +123,7 @@ def run_pso_adam(
         learning_rate=learning_rate,
         steps=adam_steps,
         validate_every=validate_every,
+        seed=seed,
         gpu_budget_s=rem_gpu,
         wall_budget_s=rem_wall,
         out_dir=adam_dir,

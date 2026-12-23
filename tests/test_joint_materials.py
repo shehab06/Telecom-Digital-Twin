@@ -85,3 +85,71 @@ def test_joint_feedback_and_profile_isolation(tmp_path, monkeypatch):
     sweep = pd.read_csv(root / "sweep.csv")
     assert set(sweep.seed) == {42, 43}
     assert sweep.groupby("stage").size().eq(8).all()
+
+
+class SpawnedPanel:
+    """Picklable CPU stand-in to exercise spawn, ordering and worker isolation."""
+
+    def __init__(self, barrier):
+        self.barrier = barrier
+        self.rt_cfg = {"samples_per_tx": 10, "max_depth": 1}
+
+    def evaluate_fit(self, z):
+        import os
+        from src.materials.forward import EvalResult
+
+        assert self.rt_cfg == {"samples_per_tx": 10, "max_depth": 1}
+        self.barrier.wait(timeout=20)
+        return EvalResult(loss_f=float(z[0]), extra={"pid": os.getpid()})
+
+    def evaluate_val(self, z, seed):
+        from src.materials.forward import EvalResult
+
+        score = self.rt_cfg["samples_per_tx"] + self.rt_cfg["max_depth"] + seed
+        return EvalResult(loss_f=score, val_j=score, hit_rate_pct=90.)
+
+
+def test_joint_spawn_isolation_and_order(monkeypatch):
+    import multiprocessing
+    import os
+
+    from src.materials.joint_workers import JointPanel
+
+    monkeypatch.setenv("VDT_WORKERS", "2")
+    barrier = multiprocessing.get_context("spawn").Barrier(2)
+    with JointPanel(SpawnedPanel, (barrier,), ["g0"], [(100, 2), (200, 4)], [42, 43], 2) as ev:
+        score = ev.evaluate_val(np.zeros(3))
+        assert score.val_j == pytest.approx(195.5)
+        results = ev.evaluate_batch([np.array([3.]), np.array([1.])])
+        assert [r.loss_f for r in results] == [3., 1.]
+        workers = {r.extra["pid"] for r in results}
+        assert len(workers) == 2 and os.getpid() not in workers
+
+
+def test_particle_resume_with_different_worker_count(tmp_path):
+    from src.materials.forward import EvalResult
+    from src.materials.pso import run_pso
+
+    def score(x):
+        loss = float(np.square(x - 0.4).sum())
+        return EvalResult(loss_f=loss, val_j=loss, forward_rays=1)
+
+    def run(**kwargs):
+        return run_pso(score, score, -np.ones(3), np.ones(3), n_particles=5,
+                       max_generations=4, stagnation_generations=10, **kwargs)
+
+    serial = run()
+    batches = []
+
+    def interrupt(batch):
+        batches.append(len(batch))
+        if len(batches) == 2:
+            raise RuntimeError("simulated interruption")
+        return list(map(score, batch))
+
+    with pytest.raises(RuntimeError, match="interruption"):
+        run(out_dir=tmp_path, batch_size=3, evaluate_batch=interrupt)
+    assert batches == [3, 2]
+    resumed = run(out_dir=tmp_path, resume=True, batch_size=2, evaluate_batch=lambda xs: list(map(score, xs)))
+    for key in ("generations", "best_fit_z", "best_val_z", "best_val_j", "forward_rays"):
+        assert resumed[key] == serial[key]

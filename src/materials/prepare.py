@@ -8,6 +8,7 @@ import pandas as pd
 
 from src.materials.observations import prepare_observations
 from src.materials.scene import (
+    cluster_buildings,
     export_partitioned_scene,
     group_all_buildings,
     load_building_index,
@@ -73,9 +74,13 @@ def prepare_inputs(
         )
         if set(training) != set(cfg["rf"]["earfcns"]) or set(training) != set(tuning):
             raise ValueError("Need training and tuning links on each carrier. Increase search.tx_per_earfcn.")
-        groups_df, group_ids, attr_meta = group_all_buildings(
-            bldg_index, fit_obs, regions, int(mat_cfg["seed"])
-        )
+        if sel_cfg["mode"] == "joint":
+            groups_df, group_ids = cluster_buildings(bldg_index, fit_obs, regions, int(mat_cfg["seed"]))
+            attr_meta = {"mode": "joint", "counts": groups_df.groupby("group_id").size().to_dict()}
+        else:
+            groups_df, group_ids, attr_meta = group_all_buildings(
+                bldg_index, fit_obs, regions, int(mat_cfg["seed"])
+            )
     else:
         if str(sel_cfg.get("mode", "paths")) == "paths":
             ranked, attr_meta = rank_buildings_by_path_attribution(

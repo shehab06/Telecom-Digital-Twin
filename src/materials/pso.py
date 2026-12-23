@@ -69,6 +69,9 @@ def run_pso(
     wall_budget_s: float | None = None,
     out_dir: Path | None = None,
     resume: bool = False,
+    evaluate_batch: Callable[[list[np.ndarray]], list[EvalResult]] | None = None,
+    batch_size: int = 1,
+    checkpoint_callback: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Run synchronous bounded PSO over normalized [0, 1] latent coordinates."""
     lo = np.asarray(lower, dtype=np.float64).ravel()
@@ -149,7 +152,12 @@ def run_pso(
 
     t_wall_start = time.perf_counter()
     stop_reason = "max_generations"
+    if batch_size < 1:
+        raise ValueError("PSO batch_size must be positive")
     while gen < int(max_generations):
+        if gen > 0 and stagnation >= int(stagnation_generations):
+            stop_reason = "stagnation"
+            break
         budget_hit = False
         while len(gen_scores) < int(n_particles):
             if gpu_budget_s is not None and gpu_used >= float(gpu_budget_s):
@@ -161,12 +169,22 @@ def run_pso(
                 budget_hit = True
                 break
             pid = len(gen_scores)
-            z_p = _decode(X[pid])
-            res = evaluate_fit(z_p)
-            gen_scores.append(float(res.loss_f))
-            gpu_used += float(res.gpu_seconds)
-            forward_rays += int(res.forward_rays)
-            _persist("running")
+            # A generation is synchronous. Only the parent advances the swarm
+            # and checkpoints results, in particle order regardless of completion.
+            if evaluate_batch is None:
+                results = [evaluate_fit(_decode(X[pid]))]
+            else:
+                batch = [_decode(x) for x in X[pid:pid + batch_size]]
+                results = evaluate_batch(batch)
+                if len(results) != len(batch):
+                    raise ValueError("Incomplete particle batch")
+            for res in results:
+                if not np.isfinite(res.loss_f):
+                    raise ValueError("Nonfinite particle loss")
+                gen_scores.append(float(res.loss_f))
+                gpu_used += float(res.gpu_seconds)
+                forward_rays += int(res.forward_rays)
+                _persist("running")
 
         if budget_hit:
             break
@@ -199,6 +217,9 @@ def run_pso(
                 },
             )
 
+        if evaluate_batch is not None:
+            print(f"[PSO] {out_dir.name if out_dir else 'swarm'} generation "
+                  f"{gen + 1}/{max_generations}, best fit={g_score:.4f}", flush=True)
         gen += 1
         gen_scores = []
 
@@ -231,6 +252,8 @@ def run_pso(
                 X[pid] = xn
                 V[pid] = vn
             _persist("running")
+            if checkpoint_callback:
+                checkpoint_callback()
 
     best_fit_z = _decode(g_best)
     best_val_j: float | None = None

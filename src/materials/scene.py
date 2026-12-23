@@ -224,6 +224,34 @@ def select_building_groups(
     return df, group_ids
 
 
+def group_all_buildings(
+    buildings: pd.DataFrame, fit_tiles: pd.DataFrame, regions: int, seed: int,
+) -> tuple[pd.DataFrame, list[str], dict[str, Any]]:
+    """Assign each footprint to the nearest training-region center in local meters."""
+    from sklearn.cluster import KMeans
+
+    xy = fit_tiles.drop_duplicates(["grid_row", "grid_col"])[["local_x", "local_y"]].to_numpy(float)
+    if regions < 1 or regions > len(xy):
+        raise ValueError(f"Need at least {regions} distinct training tile locations, found {len(xy)}")
+    if buildings.empty or not buildings.building_id.is_unique:
+        raise ValueError("Expected a nonempty index with unique building IDs")
+    faces = buildings.sort_values("face_start")
+    starts, ends = faces.face_start.to_numpy(), faces.face_end.to_numpy()
+    if starts[0] != 0 or (ends <= starts).any() or not np.array_equal(starts[1:], ends[:-1]):
+        raise ValueError("Building face ranges must be contiguous and non-overlapping")
+    model = KMeans(n_clusters=regions, random_state=seed, n_init=10).fit(xy)
+    labels = model.predict(buildings[["centroid_x", "centroid_y"]].to_numpy(float))
+    active = sorted(set(labels.tolist()))
+    ids = [f"g{i}" for i in range(len(active))]
+    mapping = dict(zip(active, ids))
+    groups = buildings.assign(group_id=[mapping[label] for label in labels])
+    return groups, ids, {
+        "mode": "regions", "requested_regions": regions,
+        "centers_m": dict(zip(ids, model.cluster_centers_[active].tolist())),
+        "buildings": len(groups), "counts": groups.groupby("group_id").size().to_dict(),
+    }
+
+
 def export_partitioned_scene(
     *,
     buildings_ply: Path,

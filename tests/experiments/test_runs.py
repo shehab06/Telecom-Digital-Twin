@@ -525,7 +525,7 @@ def test_cache_identity_invalidation_and_reuse(tmp_path: Path) -> None:
             custom_processed_dir=proc_dir,
             cells_df=cells_df,
             material_vector=[5.31, 0.0326, 0.4],
-            rt_overrides={"max_depth": 3},
+            rt_overrides={"max_depth": base_ctx.cfg["ray_tracing"]["max_depth"] + 1},
             rt_seed=42,
             batch_size=16,
             split_hash="split-hash-v1",

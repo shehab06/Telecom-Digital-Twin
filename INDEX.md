@@ -56,6 +56,8 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 
 ## Tests (`tests/`)
 
+- **`tests/test_material_pipeline.py`** — Worker scheduling, Bash dispatch, full-scene fitting, paired comparisons and resuming on synthetic data.
+
 - **`tests/test_physics.py` (160 lines)** — EARFCN mapping `L29`, orientation boresight `L48`, FSPL & array gain `L72`, sub-1 GHz ITU materials `L143`, auto batch size `L152`.
 - **`tests/test_runs_and_area.py` (97 lines)** — Westbahnhof GeoTIFF crop `L24`, second area & OOB bounds `L44`, center resolution & run snapshot `L64`.
 - **`tests/test_whatif.py` (193 lines)** — No-op identity `L25`, band isolation `L39`, sector outage `L65`, mentor bounds `L90`, selective GPU re-trace `L120`, azimuth/tilt rules `L154`.
@@ -73,16 +75,20 @@ Compact navigation map for `code/Telecom-Digital-Twin` with exact symbol and sec
 - **Runners:** `run.sh` (Linux bash runner) | `run.ps1` (Windows PowerShell runner) | `setup.sh` (Colab/Linux environment, uv, dataset download, cloudflared)
 - **`tools/colab_wsl_keyring.py`** - Windows DPAPI keyring adapter for the WSL Colab CLI.
 - **`tools/drive_cache.sh`** - Colab-side verified Google Drive input cache, restore and upload.
-- **`README.md`** - Overview L1, layout L15, Colab from PowerShell L46, named runs L86, accuracy L100.
+- **`README.md`** - Overview L1, layout L15, Linux and Colab over SSH L46, Colab from PowerShell, named runs and accuracy.
 - **`docs/roadmap/plan.md` (489 lines)** (+ rendered `roadmap.pdf` & 8 `figures/*.svg`) — Full engineering roadmap: Deliverables `L31` | Vienna Data Support `L46` | Five Material Optimizers `L134` | Ray-Tracer Calibration `L174` | Uncertain Inputs `L206` | Joint Calibration & Validation `L229` | Coverage Planning `L264` | Interference & SINR `L306` | Platform Architecture `L342`.
 - **`materials/plan.md` (448 lines)** — Colab material optimization plan · Experiment Design `L11` | Pipeline `L49` | Measurement Contract `L60` | Building Partitions `L93` | Bayesian Optimization `L105` | Adam `L138` | L-BFGS-B `L166` | PSO `L210` | Hybrid PSO → Adam `L260` | Colab Execution `L313` | Pipeline/GUI Integration `L384` | Comparison `L416` | Acceptance Tests `L434`
 - **Raw Dataset Docs:** `data/raw/README.md`, `data/raw/cell_info/README.md`, `data/raw/city_model/README.md` (+ `raster_meta.json`), `data/raw/phone/README.md`, `data/raw/scanner/README.md`.
 
 ## Material Optimization (`src/materials/`)
 
+- **`src/workers.py`** — `run_jobs` schedules isolated subprocesses, preserves order and retries failed concurrent jobs serially.
+- **`src/materials/pipeline.py`** — `run_pipeline` runs fit-only calibration, parallel optimizers, matched production traces, validation and resume checks for `run.sh --materials`.
+- **`src/materials/prepare.py`** — `prepare_inputs` builds shared observations, partitions, control states and frozen transmitter metadata.
+
 - **`src/materials/observations.py`** — 56/14/30 block split (`assign_three_way_spatial_split`), `prepare_observations()`, linear two-face gain averaging, `-135 dBm` floor, `F` and `J` losses.
 - **`src/materials/state.py`** — Portable `state.json` schema & checksums, latent `(u, v, w)` transforms, 4- and 9-category ITU libraries (`validate_material_library()`).
-- **`src/materials/scene.py`** — `building_index.parquet` loader, `PathSolver` attribution + proximity fallback, configurable group selection, PLY partition export (`export_partitioned_scene()`).
+- **`src/materials/scene.py`** — `building_index.parquet` loader, `PathSolver` attribution + proximity fallback, full-scene `group_all_buildings()`, configurable group selection, PLY partition export (`export_partitioned_scene()`).
 - **`src/materials/forward.py`** — Dr.Jit `loop_mode="evaluated"` forward/AD path, pre-flight gradient probe (`run_gradient_probe()`), matched-seed `*_fd` fallback.
 - **Optimizers:** `bayes.py` (`run_continuous_bo`, `run_categorical_bo`), `adam.py` (`run_adam`), `lbfgsb.py` (`run_lbfgsb`), `pso.py` (`run_pso`), `pso_adam.py` (`run_pso_adam`).
 - **`src/materials/report.py`** — `paired_block_bootstrap()`, `evaluate_acceptance_gate()`, `write_comparison_artifacts()`.

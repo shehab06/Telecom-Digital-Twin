@@ -4,7 +4,9 @@
 #
 # Examples:
 #   ./run.sh --setup
-#   ./run.sh --all
+#   ./run.sh --all --workers 4
+#   ./run.sh --run-name city --materials --workers 4
+#   ./run.sh --run-name city --materials --resume --workers 2
 #   ./run.sh --run-name "exp_brick_s03" --simulate --validate --calibrate
 #   ./run.sh --run-name "stephansplatz_3km" --center-x 625600 --center-y 482900 --eval-km 3 \
 #            --prepare --build-scene --simulate --validate --calibrate
@@ -56,6 +58,11 @@ Pipeline / Action Flags (both --kebab-case and -PascalCase are accepted):
   --validate, -Validate        Compute KPIs, metrics & 2D plots -> outputs/baseline/
   --calibrate, -Calibrate      Run mentor-bounded calibration -> outputs/calibrated/
   --all, -All                  Run Prepare, BuildScene, Test, Simulate, Validate, Calibrate
+  --materials, -Materials      Prepare, build, calibrate, fit five methods and trace all buildings
+                               Add to --all to include the raw baseline and tests as well
+  --workers N                  Maximum concurrent GPU subprocesses (default 1)
+  --material-regions N         Building regions (default 6, use 1 for one shared material)
+  --resume                     Continue a named --materials run from saved stages
   --gui, -Gui                  Launch interactive 3D & What-If GUI server
   --save-results               Save dated report ZIPs to mounted Colab Drive or VDT_RESULTS_DIR
   --list-runs, -ListRuns       List default and all named experiment runs
@@ -93,6 +100,10 @@ TEST=0
 SIMULATE=0
 VALIDATE=0
 CALIBRATE=0
+MATERIALS=0
+WORKERS=1
+REGIONS=""
+RESUME=0
 GUI=0
 SAVE_RESULTS=0
 ALL=0
@@ -142,6 +153,10 @@ while [[ $# -gt 0 ]]; do
     --simulate|-Simulate)       SIMULATE=1; shift ;;
     --validate|-Validate)       VALIDATE=1; shift ;;
     --calibrate|-Calibrate)     CALIBRATE=1; shift ;;
+    --materials|-Materials)     MATERIALS=1; shift ;;
+    --workers)                  require_val "$@"; WORKERS="$2"; shift 2 ;;
+    --material-regions)         require_val "$@"; REGIONS="${2:-0}"; shift 2 ;;
+    --resume)                   RESUME=1; shift ;;
     --gui|-Gui)                 GUI=1; shift ;;
     --all|-All)                 ALL=1; shift ;;
     --save-results)              SAVE_RESULTS=1; shift ;;
@@ -176,6 +191,31 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ ! "$WORKERS" =~ ^[1-9][0-9]*$ || ! "${REGIONS:-6}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: --workers and --material-regions require positive integers." >&2
+  exit 2
+fi
+if [[ "$MATERIALS" -eq 0 && ( "$RESUME" -eq 1 || -n "$REGIONS" ) ]]; then
+  echo "Error: --resume and --material-regions require --materials." >&2
+  exit 2
+fi
+if [[ "$RESUME" -eq 1 && ( -z "$RUN_NAME" || -n "$CONFIG$CENTER_X$CENTER_Y$CENTER_LAT$CENTER_LON$CENTER_ENB$EVAL_KM$GUARD_KM$CELL_SIZE_M" ||
+      "$PREPARE$BUILD_SCENE$SIMULATE$VALIDATE$CALIBRATE$ALL" != 000000 ) ]]; then
+  echo "Error: resume with --run-name NAME --materials --resume and the original settings." >&2
+  exit 2
+fi
+if [[ "$MATERIALS" -eq 1 && "$RESUME" -eq 0 ]]; then
+  RUN_NAME="${RUN_NAME:-materials_$(date -u +%Y%m%d_%H%M%S)}"
+  if [[ -e "$ROOT/outputs/runs/$RUN_NAME" ]]; then
+    echo "Error: run already exists. Choose a new --run-name or use --materials --resume." >&2
+    exit 2
+  fi
+  PREPARE=1
+  BUILD_SCENE=1
+  if [[ "$VALIDATE" -eq 1 ]]; then SIMULATE=1; fi
+fi
+export VDT_WORKERS="$WORKERS"
 
 # Ensure NVIDIA / OptiX shared libraries are visible on Colab/Linux
 if [[ -d /usr/lib64-nvidia ]]; then
@@ -240,12 +280,12 @@ invoke_py_step() {
   write_step "$title"
   local t0 t1 elapsed
   t0="$(date +%s.%N)"
-  if ! "$VENV_PY" "$script_path"; then
+  "$VENV_PY" "$script_path" || {
     local rc=$?
     # Dr.Jit/OptiX can occasionally crash on first kernel compilation; retry once with cached kernels.
     printf "${C_YELLOW}    %s failed (exit code %d) - retrying once...${C_RESET}\n" "$script_name" "$rc"
-    "$VENV_PY" "$script_path"
-  fi
+    "$VENV_PY" "$script_path" || return $?
+  }
   t1="$(date +%s.%N)"
   elapsed="$(awk -v t0="$t0" -v t1="$t1" 'BEGIN { printf "%.1f", t1 - t0 }')"
   printf "${C_GRAY}    finished in %s s${C_RESET}\n" "$elapsed"
@@ -523,6 +563,11 @@ start_cloudflare_tunnel() {
   return 1
 }
 
+if [[ "$MATERIALS" -eq 1 ]] && ! "$VENV_PY" -c 'from sklearn.cluster import KMeans'; then
+  echo "Install material dependencies with $VENV_PY -m pip install -r $ROOT/materials/requirements.txt" >&2
+  exit 1
+fi
+
 if [[ "$LIST_RUNS" -eq 1 ]]; then
   "$VENV_PY" "$SRC/run_setup.py" --list-runs
   exit 0
@@ -554,8 +599,8 @@ if [[ -n "$RUN_NAME" || -n "$CONFIG" || "$HAS_AREA_FLAGS" -eq 1 ]]; then
   [[ -n "$GUARD_KM" ]]    && setup_args+=(--guard-km "$GUARD_KM")
   [[ -n "$CELL_SIZE_M" ]] && setup_args+=(--cell-size-m "$CELL_SIZE_M")
 
-  if [[ "$GUI" -eq 1 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
-        "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+  if [[ "$RESUME" -eq 1 || ( "$GUI" -eq 1 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+        "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ) ]]; then
     setup_args+=(--gui-only)
   fi
 
@@ -594,12 +639,20 @@ if [[ "$RUN_SIMULATE" -eq 1 ]]; then
   save_results simulation
 fi
 
-if [[ "$RUN_VALIDATE" -eq 1 ]]; then
+if [[ "$RUN_VALIDATE" -eq 1 && "$MATERIALS" -eq 0 ]]; then
   invoke_py_step "Validating baseline against measurements (validate.py)" "validate.py"
   save_results validation
 fi
 
-if [[ "$RUN_CALIBRATE" -eq 1 ]]; then
+if [[ "$MATERIALS" -eq 1 ]]; then
+  write_step "Calibrating transmitters and optimizing full-scene materials ($WORKERS workers)"
+  material_args=()
+  if [[ -n "$REGIONS" ]]; then material_args+=(--regions "$REGIONS"); fi
+  if [[ "$RESUME" -eq 1 ]]; then material_args+=(--resume); fi
+  if [[ "$RUN_VALIDATE" -eq 1 ]]; then material_args+=(--validate-baseline); fi
+  (cd "$ROOT" && "$VENV_PY" -m src.materials.pipeline "${material_args[@]}")
+  save_results materials
+elif [[ "$RUN_CALIBRATE" -eq 1 ]]; then
   invoke_py_step "Running bounded calibration (calibrate.py)" "calibrate.py"
   save_results calibration
 fi
@@ -607,13 +660,13 @@ fi
 if [[ "$RUN_TEST" -eq 1 ]]; then
   if [[ -d "$TESTS" ]] && compgen -G "$TESTS/test_*.py" >/dev/null; then
     write_step "Running physics & geometry tests (pytest)"
-    "$VENV_PY" -m pytest "$TESTS" -v
+    VDT_WORKERS=1 "$VENV_PY" -m pytest "$TESTS" -v
   else
     printf "\n${C_YELLOW}[Skip] No test_*.py files found yet in %s.${C_RESET}\n" "$TESTS"
   fi
 fi
 
-if [[ "$SAVE_RESULTS" -eq 1 && "$GUI" -eq 0 && "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
+if [[ "$SAVE_RESULTS" -eq 1 && "$MATERIALS" -eq 0 && "$GUI" -eq 0 && "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 ]]; then
   save_results manual
 fi
 
@@ -690,7 +743,7 @@ if [[ "$GUI" -eq 1 ]]; then
   fi
 fi
 
-if [[ "$SAVE_RESULTS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
+if [[ "$SAVE_RESULTS" -eq 0 && "$MATERIALS" -eq 0 && "$SETUP" -eq 0 && "$RUN_PREPARE" -eq 0 && "$RUN_BUILD_SCENE" -eq 0 && "$RUN_TEST" -eq 0 && \
       "$RUN_SIMULATE" -eq 0 && "$RUN_VALIDATE" -eq 0 && "$RUN_CALIBRATE" -eq 0 && "$GUI" -eq 0 ]]; then
-  printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --list-runs, or --gui.${C_RESET}\n"
+  printf "${C_YELLOW}No action switch provided. Use --setup, --all, --prepare, --build-scene, --test, --simulate, --validate, --calibrate, --materials, --list-runs, or --gui.${C_RESET}\n"
 fi
